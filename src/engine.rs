@@ -58,6 +58,8 @@ pub struct Deck {
     seek_fade: Option<Instant>,
     /// Musique qui continue sous une voix calée, jusqu'à son Next ou au départ de la suivante.
     under: bool,
+    /// Réduite à son refrain : sans fondu réglé, elle s'éteint quand même à sa fin.
+    chorus: bool,
     /// Tapis prêt à combler un blanc sous cette voix.
     carpet: Option<(PlaylistItem, Option<Media>)>,
     /// Tapis lancé pour combler un blanc : le fichier demandé par la voix.
@@ -78,6 +80,10 @@ pub struct Deck {
     media: Option<Media>,
     /// Mesure de la fin réelle du son, prise en compte une fois.
     scan: Option<Scan>,
+    /// Fin réelle du son, une fois mesurée.
+    sound_end: Option<f64>,
+    /// « Ignorer mix fin » : il va jusque-là au lieu de s'arrêter à son Next. Ses points ne bougent pas.
+    over: Option<f64>,
     /// Diagnostic fade/volume : dernier log émis et dernier volume appliqué.
     diag_at: Option<Instant>,
     diag_vol: f64,
@@ -126,6 +132,7 @@ impl Deck {
             fade: None,
             seek_fade: None,
             under: false,
+            chorus: false,
             carpet: None,
             filler: None,
             bed_intro_done,
@@ -136,6 +143,8 @@ impl Deck {
             cart_stop: 0.0,
             redo: None,
             scan: media.as_ref().map(|m| m.scan.clone()),
+            sound_end: None,
+            over: None,
             diag_at: None,
             diag_vol: -1.0,
             norm: None,
@@ -260,9 +269,9 @@ impl Deck {
         let running = self.run_since.is_some();
         let target = pos.max(0.0);
         // Revenu avant son Next, l'objet en cours repart pour de bon : son fondu et sa fin l'attendent de nouveau.
-        if self.current && !self.triggered_next && !self.looped && !self.item.open_ended() && target < self.item.marks.end {
+        if self.current && !self.triggered_next && !self.looped && !self.item.open_ended() && target < self.end() {
             self.fade = None;
-            self.ends_at = self.item.marks.end;
+            self.ends_at = self.end();
         }
         self.pos0 = target;
         self.base = 0.0;
@@ -317,6 +326,7 @@ impl Deck {
     fn fit_next(&mut self) {
         let Some(s) = self.scan.as_ref().and_then(|s| s.get().copied()) else { return };
         self.scan = None;
+        self.sound_end = Some(s.end);
         if self.triggered_next || self.next_reached || self.fade.is_some() || self.role != Role::Main {
             return;
         }
@@ -330,6 +340,33 @@ impl Deck {
             self.item.fade_out = fade;
             self.ends_at = next;
         }
+    }
+    /// Où il finit : son point Next, ou le bout du son avec « Ignorer mix fin ».
+    pub fn end(&self) -> f64 {
+        self.over.unwrap_or(self.item.marks.end)
+    }
+    /// Longueur jouée, de son Début à sa fin.
+    pub fn length(&self) -> f64 {
+        (self.end() - self.item.marks.start).max(0.0)
+    }
+    /// « Ignorer mix fin », enclenché ou relâché à tout moment tant que son fondu n'est pas parti.
+    fn ignore_next(&mut self, on: bool) {
+        let file = matches!(self.item.kind, ItemKind::Song | ItemKind::Jingle | ItemKind::Spot | ItemKind::File | ItemKind::Overlay);
+        if !self.current || self.role != Role::Main || !file || self.triggered_next || self.next_reached || self.fade.is_some() {
+            return;
+        }
+        if !on {
+            if self.over.take().is_some() {
+                self.ends_at = self.item.marks.end;
+            }
+            return;
+        }
+        // Next tout proche et mesure pas encore faite : la durée du fichier suffit.
+        if self.sound_end.is_none() && self.sink.is_some() && self.pos() >= self.item.marks.end - 0.5 {
+            self.sound_end = Some(crate::length::of_file(&self.item.path).unwrap_or(0.0));
+        }
+        self.over = self.sound_end.filter(|e| *e > self.item.marks.end + 0.01);
+        self.ends_at = self.end();
     }
     /// Suit un flux externe. Rend la raison de l'arrêter : titre attendu, ou plus de son.
     fn follow_live(&mut self, paused: bool) -> Option<String> {
@@ -397,8 +434,15 @@ impl Deck {
     fn fades_at_next(&self) -> bool {
         self.role == Role::Main && self.item.kind != ItemKind::Delay && self.item.mix != MixMode::NoMix
     }
+    /// Durée de son fondu de sortie. Un refrain en a toujours un : sinon la chanson continuerait sous la suite.
+    fn fade_len(&self, default_fade: f64) -> f64 {
+        match fade_out_len(&self.item, default_fade) {
+            f if f <= 0.05 && self.chorus => crate::refrain::FADE,
+            f => f,
+        }
+    }
     pub fn remaining(&self) -> f64 {
-        (self.ends_at.min(self.item.marks.end) - self.pos()).max(0.0) / self.item.speed
+        (self.ends_at.min(self.end()) - self.pos()).max(0.0) / self.item.speed
     }
 }
 
@@ -564,12 +608,28 @@ pub(crate) fn launch(path: &str, args: &str) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
     #[cfg(target_os = "windows")]
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    // Une application Mac est un dossier : seul « open » sait la lancer, avec ou sans paramètres.
+    #[cfg(target_os = "macos")]
+    if args.is_empty() || target.trim_end_matches('/').to_lowercase().ends_with(".app") {
+        let mut cmd = std::process::Command::new("open");
+        cmd.arg(target);
+        if !args.is_empty() {
+            cmd.arg("--args").args(split_args(args));
+        }
+        // « open » ne dit qu'à la fin qu'il n'a rien trouvé : attendu à côté, sans retenir l'antenne.
+        let target = target.to_string();
+        std::thread::spawn(move || match cmd.output() {
+            Ok(o) if o.status.success() => {}
+            Ok(o) => crate::logger::log("ERROR", &format!("Lancement de « {target} » : {}", String::from_utf8_lossy(&o.stderr).trim())),
+            Err(e) => crate::logger::log("ERROR", &format!("Lancement de « {target} » : {e}")),
+        });
+        return Ok(());
+    }
+    #[cfg(not(target_os = "macos"))]
     if args.is_empty() {
         #[cfg(target_os = "windows")]
         return shell_open(target);
-        #[cfg(target_os = "macos")]
-        return std::process::Command::new("open").arg(target).spawn().map(drop);
-        #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+        #[cfg(not(target_os = "windows"))]
         return std::process::Command::new("xdg-open").arg(target).spawn().map(drop);
     }
     let mut cmd = std::process::Command::new(target);
@@ -615,7 +675,7 @@ pub(crate) fn fit(item: &PlaylistItem, s: crate::preload::Sound) -> (f64, f64) {
 /// Position de départ, selon les boutons Refrain et Passer l'Intro.
 fn start_of(item: &PlaylistItem, refrain: bool, skip_intro: bool) -> f64 {
     let m = &item.marks;
-    if refrain && item.kind == ItemKind::Song && m.refrain_out > m.refrain_in {
+    if item.chorus(refrain) {
         m.refrain_in
     } else if skip_intro && m.intro > m.start && item.kind != ItemKind::Bed {
         m.intro
@@ -791,11 +851,11 @@ impl Engine {
     /// Points calculés pendant que l'objet passe déjà : son Next suit, s'il est encore devant.
     pub fn set_points(&mut self, which: impl Fn(&PlaylistItem) -> bool, old: &Marks, new: &Marks, fade: f64) {
         for d in self.decks.iter_mut().filter(|d| d.current && d.role == Role::Main && which(&d.item)) {
-            let free = !d.triggered_next && !d.next_reached && d.fade.is_none() && (d.ends_at - d.item.marks.end).abs() < 0.01;
+            let free = !d.triggered_next && !d.next_reached && d.fade.is_none() && (d.ends_at - d.end()).abs() < 0.01;
             if free && crate::csv_io::same_marks(&d.item.marks, old) && new.end > d.pos() + 0.5 {
                 d.item.marks.end = new.end;
                 d.item.fade_out = fade;
-                d.ends_at = new.end;
+                d.ends_at = d.end();
             }
         }
     }
@@ -874,13 +934,13 @@ impl Engine {
         if d.item.open_ended() {
             return f64::INFINITY;
         }
-        if self.ignore_mix_end {
-            return d.item.marks.end;
-        }
         // Elle se répète d'abord : la voix qui l'attend ne part pas à son Outro.
         let next_item = if self.repeat && d.item.kind == ItemKind::Song { Some(&d.item) } else { next_item };
         if self.refrain && d.item.kind == ItemKind::Song && d.item.marks.refrain_out > d.item.marks.refrain_in && !self.refrain_gone(d) {
             return d.item.marks.refrain_out;
+        }
+        if self.ignore_mix_end && !d.item.refrain {
+            return d.end();
         }
         if d.item.nothing_after {
             return d.item.marks.end;
@@ -1231,6 +1291,13 @@ impl Engine {
         self.drop_double_jingles(db);
         for d in self.decks.iter_mut() {
             d.fit_next();
+            // « Refrain » a choisi la fin de cette chanson, ou c'est un extrait : elle n'ira pas plus loin.
+            let chorus = d.item.refrain || self.trimmed.iter().any(|(uid, m)| *uid == d.item.uid && (m.end - d.item.marks.end).abs() > 0.01 && d.item.marks.end == m.refrain_out);
+            d.ignore_next(self.ignore_mix_end && !chorus);
+            // Bouton « Refrain » enclenché pendant la chanson : ses points sont restés entiers, mais elle s'arrête là aussi.
+            let (m, past) = (&d.item.marks, d.pos() >= d.item.marks.refrain_out);
+            let button = self.refrain && d.item.kind == ItemKind::Song && m.refrain_out > m.refrain_in && !(past && self.refrain_past == Some(d.item.uid));
+            d.chorus = chorus || button;
             if let Some(why) = d.follow_live(self.paused) {
                 let t = tf!("Stream « {} » terminé : {why}", d.item.title);
                 crate::logger::log("STREAM", &t);
@@ -1388,7 +1455,7 @@ impl Engine {
             if !d.current || d.waiting() || d.fade.is_some() || !d.fades_at_next() || d.pos() < d.ends_at {
                 continue;
             }
-            let f = fade_out_len(&d.item, st.default_fade);
+            let f = d.fade_len(st.default_fade);
             if f > 0.05 {
                 crate::logger::log("FADE", &format!("Point Next : fade out ({f:.2}s) sur « {} » à pos={:.2}", d.item.title, d.pos()));
                 d.start_fade(f);
@@ -1513,18 +1580,19 @@ impl Engine {
         }
     }
 
-    /// Sous une voix calée : éteint la chanson d'avant à son Next, puis comble le blanc avec le tapis.
+    /// Sous une voix calée, ou sous toute voix pour un refrain : éteint la chanson d'avant à son Next, puis comble le blanc avec le tapis.
     fn fill_voice_gap(&mut self, st: &Settings, queue: &[PlaylistItem], audio: &Audio) {
         let fitted = |d: &Deck| d.current && d.role == Role::Voice && d.item.fit;
         let next_on = self.decks.iter().any(|d| d.current && !fitted(d));
+        let talk_over = self.decks.iter().any(|d| d.current && d.role == Role::Voice);
         for d in self.decks.iter_mut().filter(|d| d.under) {
             let early = d.pos() < d.item.marks.end - 0.05;
-            if early && !next_on {
+            if early && (!next_on || (d.item.refrain && talk_over)) {
                 continue;
             }
             d.under = false;
             // La suivante part avant son Next : deux musiques ne restent pas l'une sur l'autre.
-            let f = fade_out_len(&d.item, st.default_fade).max(if early { st.bg_fade.max(1.0) } else { 0.0 });
+            let f = d.fade_len(st.default_fade).max(if early { st.bg_fade.max(1.0) } else { 0.0 });
             if f > 0.05 {
                 crate::logger::log("FADE", &format!("Sous la voix : fade out ({f:.2}s) sur « {} » à pos={:.2}", d.item.title, d.pos()));
                 d.start_fade(f);
@@ -1609,11 +1677,15 @@ impl Engine {
     pub fn trigger_next(&mut self, db: &mut Database, audio: &Audio, forced: bool) {
         if forced && self.paused {
             // Ce qui doit passer maintenant met fin à la pause : sinon l'automatique resterait arrêté derrière lui.
-            self.toggle_pause();
             // L'objet en pause était déjà muet : il ne se rallume pas le temps d'un fondu.
             for d in self.decks.iter_mut().filter(|d| !matches!(d.role, Role::Cart | Role::Preview) && !d.waiting()) {
+                d.item.volume = 0;
+                if let Some(s) = &d.sink {
+                    s.set_volume(0.0);
+                }
                 d.start_fade(0.05);
             }
+            self.toggle_pause();
         }
         let mut acts = vec![];
         for d in self.decks.iter_mut() {
@@ -1675,13 +1747,8 @@ impl Engine {
                 self.run_actions(db, &acts);
             }
             let whole = item.marks.clone();
-            if self.refrain && item.kind == ItemKind::Song && item.marks.refrain_out > item.marks.refrain_in {
-                item.marks.start = item.marks.refrain_in;
-                item.marks.end = item.marks.refrain_out;
-                item.marks.intro = 0.0;
-                item.marks.outro = 0.0;
-                // Le fondu d'entrée est fait pour le Début : ici, on part d'ailleurs.
-                item.marks.fade_in = 0.0;
+            if item.chorus(self.refrain) {
+                item.marks = item.chorus_marks();
             }
             if self.skip_intro && item.marks.intro > item.marks.start && item.kind != ItemKind::Bed {
                 item.marks.start = item.marks.intro;
@@ -1776,7 +1843,7 @@ impl Engine {
                         d.current = true;
                         d.bed_intro_done = false;
                         d.duck_t = 0.0;
-                        self.hand_over(db, forced, false);
+                        self.hand_over(db, forced, |_| false);
                         self.decks.push(d);
                         break;
                     }
@@ -1803,8 +1870,8 @@ impl Engine {
                 continue;
             }
             // l'objet en cours devient une « queue » de mix
-            let over = item.fit && matches!(item.kind, ItemKind::VoiceTrack | ItemKind::VoiceOutro);
-            self.hand_over(db, forced, over);
+            let (voice, fit) = (matches!(item.kind, ItemKind::VoiceTrack | ItemKind::VoiceOutro), item.fit);
+            self.hand_over(db, forced, |d| voice && (fit || d.refrain));
             // Refrain ou « Passer l'Intro » : la chanson part après son intro, il n'y a plus rien sur quoi parler.
             let no_intro = db.queue.first().is_some_and(|n| start_of(n, self.refrain, self.skip_intro) != n.marks.start);
             let alone = no_intro || crate::voice_track::starts_alone(&item, crate::voice_track::intro_of(crate::voice_track::ahead(Some(&item), &db.queue)));
@@ -1942,7 +2009,8 @@ impl Engine {
     }
 
     /// L'objet en cours devient une « queue » de mix. `over` : une voix calée démarre dessus.
-    fn hand_over(&mut self, db: &mut Database, forced: bool, over: bool) {
+    /// `over` : l'objet en cours continue-t-il sous la voix qui démarre ? Un refrain le fait toujours.
+    fn hand_over(&mut self, db: &mut Database, forced: bool, over: impl Fn(&PlaylistItem) -> bool) {
         for d in self.decks.iter_mut() {
             if d.current {
                 d.current = false;
@@ -1964,14 +2032,14 @@ impl Engine {
                         crate::logger::log("FADE", &format!("Démarrage forcé : fade out ({f:.2}s) sur {:?} « {} » à pos={:.2}", d.role, d.item.title, d.pos()));
                     }
                     d.start_fade(f);
-                } else if over && d.role == Role::Tail && d.fade.is_none() && d.item.mix != MixMode::NoMix {
+                } else if over(&d.item) && d.role == Role::Tail && d.fade.is_none() && d.item.mix != MixMode::NoMix {
                     // Elle continue, baissée sous la voix : `fill_voice_gap` l'éteindra.
                     d.under = true;
                     if d.sink.is_some() {
                         d.ends_at = f64::INFINITY;
                     }
                 } else if d.role != Role::Voice {
-                    let f = fade_out_len(&d.item, db.settings.default_fade);
+                    let f = d.fade_len(db.settings.default_fade);
                     if f > 0.05 && d.fade.is_none() {
                         crate::logger::log("FADE", &format!("Fade out ({f:.2}s) sur {:?} « {} » à pos={:.2}", d.role, d.item.title, d.pos()));
                         d.start_fade(f);
@@ -2204,7 +2272,7 @@ impl Engine {
                 }
             }
             Command::StartAutomation => self.set_mode(Mode::Automatic),
-            Command::StopAutomation => self.mode = Mode::Manual,
+            Command::StopAutomation => (self.mode, self.chain_on) = (Mode::Manual, None),
             Command::LoadPlaylist(name) => {
                 // Ancienne commande, qui n'a que le titre : une playlist utilisable passe avant la corbeille et les archives.
                 let same: Vec<_> = db.playlists.iter().filter(|p| &p.title == name).collect();
@@ -3199,7 +3267,7 @@ impl Engine {
                 None
             }
             EventAction::StopAutomation => {
-                self.mode = Mode::Manual;
+                (self.mode, self.chain_on) = (Mode::Manual, None);
                 None
             }
             EventAction::StartRecorder(r) => {
@@ -3400,7 +3468,7 @@ impl Engine {
 
     /// Les objets superposés passent l'un après l'autre. Un passage n'est noté que si le son est vraiment parti.
     fn over_next(&mut self, db: &mut Database, audio: &Audio) {
-        let busy = |d: &Deck, uid: u64| d.role == Role::Overlay && d.item.uid == uid && d.fade.is_none() && d.pos() < d.item.mix_point();
+        let busy = |d: &Deck, uid: u64| d.role == Role::Overlay && d.item.uid == uid && d.fade.is_none() && d.pos() < d.item.marks.end;
         while !self.paused && !self.over_line.is_empty() {
             if self.over_now.is_some_and(|u| self.decks.iter().any(|d| busy(d, u))) {
                 return;
@@ -3776,6 +3844,7 @@ fn air_time(it: &PlaylistItem) -> i64 {
                 0
             }
         }
+        _ if it.chorus(false) => ((it.marks.refrain_out - it.marks.refrain_in) / it.speed) as i64,
         _ => ((it.mix_point() - it.marks.start).max(0.0) / it.speed) as i64,
     }
 }
@@ -4133,7 +4202,12 @@ fn pick_song_for(db: &Database, rng: &mut Rng, category: Option<&str>, at: i64, 
             }
         }
         let ok = |s: &Song| cat.is_none_or(|c| s.category == c) && (ignore_distance || relax == 0.0 || !too_close(st, &near, s, at, relax));
-        if let Some(s) = draw.pick(ok) {
+        // Sans délai possible, celles qui ne sont pas passées depuis longtemps d'abord : jamais la même deux fois de suite
+        // tant qu'il y en a une autre.
+        let far = |s: &Song, min: i64| played.iter().all(|p| p.song != s.id || (at - p.when).abs() >= min);
+        let late = if free { [3600, 1800, 900, 420].into_iter().find_map(|min| draw.pick(|s| ok(s) && far(s, min))) } else { None };
+        let last = if free { played.iter().min_by_key(|p| (at - p.when).abs()).map(|p| p.song) } else { None };
+        if let Some(s) = late.or_else(|| draw.pick(|s| ok(s) && Some(s.id) != last)).or_else(|| draw.pick(ok)) {
             if free {
                 note_no_draw(st, at, &wanted(), &draw.out, ignore_distance, Way::NoDelay(s));
             }
@@ -4927,6 +5001,35 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// Même sous une voix calée, une chanson réduite à son refrain s'éteint à la fin de ce refrain, sans fondu réglé.
+    #[test]
+    fn refrain_seul_sous_une_voix() {
+        let path = std::env::temp_dir().join(format!("rtone_refrain_voix_{}.wav", std::process::id()));
+        let spec = hound::WavSpec { channels: 1, sample_rate: 8000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        let mut w = hound::WavWriter::create(&path, spec).unwrap();
+        (0..80000).for_each(|_| w.write_sample(8000i16).unwrap());
+        w.finalize().unwrap();
+        let p = path.to_string_lossy().to_string();
+        let (audio, _out) = Audio::offline(8000);
+        let mut db = Database::default();
+        db.settings.sequences_enabled = false;
+        let mut a = PlaylistItem { path: p.clone(), refrain_only: true, ..item(ItemKind::Song, "A", 9.0, 0.0, 0.5) };
+        (a.marks.refrain_in, a.marks.refrain_out) = (0.05, 0.85);
+        db.queue = vec![
+            a,
+            PlaylistItem { path: p.clone(), fit: true, ..item(ItemKind::VoiceTrack, "V", 4.0, 0.0, 0.0) },
+            PlaylistItem { path: p.clone(), ..item(ItemKind::Song, "B", 60.0, 0.0, 0.0) },
+        ];
+        let mut e = Engine::new();
+        e.set_mode(Mode::Automatic);
+        run(&mut e, &mut db, &audio, 1.2);
+        assert_eq!(e.current().unwrap().item.title, "V");
+        assert_eq!(fondu_de(&e, "A"), Some(crate::refrain::FADE));
+        run(&mut e, &mut db, &audio, 1.2);
+        assert!(!e.decks.iter().any(|d| d.item.title == "A"), "A s'est tue sous la voix");
+        let _ = std::fs::remove_file(path);
+    }
+
     /// Agenda : le fond joue son intro seul, la voix part à son point Intro, il tient sous les virgules et s'arrête à la chanson.
     #[test]
     fn agenda_sur_fond_sonore() {
@@ -5446,7 +5549,7 @@ mod tests {
             e.set_mode(Mode::Automatic);
             run(&mut e, &mut db, &Audio::new(true, ""), 0.1);
             assert_eq!(fondu_de(&e, "A"), None);
-            e.hand_over(&mut db, true, false);
+            e.hand_over(&mut db, true, |_| false);
             assert_eq!(fondu_de(&e, "A"), Some(want));
         }
     }
@@ -6008,6 +6111,130 @@ mod tests {
         run(&mut e, &mut db, &audio, 0.3);
         let b = &e.current().unwrap().item;
         assert!(b.title == "B" && b.marks.start == 0.0 && b.marks.end == 60.0);
+    }
+
+    /// Base trop petite pour les délais : le générateur reprend la moins récente, jamais la même deux fois de suite.
+    #[test]
+    fn petite_base_sans_redite_immediate() {
+        let (_, mut db, _, path) = moteur();
+        db.songs = (1..=2).map(|id| Song { id, artist: format!("Artiste{id}"), title: format!("T{id}"), path: path.clone(), rating: 5, ..Default::default() }).collect();
+        let at = crate::ntp::now().timestamp();
+        for n in 0..40u64 {
+            let last = n % 2 + 1;
+            let played = [Played { line: None, ..Played::new(db.song(3 - last).unwrap(), at - 400) }, Played { line: None, ..Played::new(db.song(last).unwrap(), at - 200) }];
+            assert_eq!(pick_song_for(&db, &mut Rng(n * 7919 + 1), None, at, &played, false, Default::default(), &[]), Some(3 - last));
+        }
+    }
+
+    /// Case « Ne reproduit que le refrain » d'un objet : lui seul, sans le bouton, et pour les heures prévues aussi.
+    #[test]
+    fn la_case_refrain_ne_vaut_que_pour_sa_chanson() {
+        let (mut e, mut db, audio, path) = moteur();
+        let song = |n: &str, only| {
+            let mut s = PlaylistItem { path: path.clone(), refrain_only: only, ..item(ItemKind::Song, n, 60.0, 0.0, 0.0) };
+            (s.marks.refrain_in, s.marks.refrain_out) = (20.0, 20.3);
+            s
+        };
+        db.queue = vec![song("A", true), song("B", false)];
+        assert!((crate::app::advance(&db.queue[0], &db.queue[1..]) - 0.3).abs() < 1e-6);
+        assert_eq!(crate::app::advance(&db.queue[1], &[]), 60.0);
+        run(&mut e, &mut db, &audio, 0.1);
+        let a = &e.current().unwrap().item;
+        assert_eq!((a.title.as_str(), a.marks.start, a.marks.end), ("A", 20.0, 20.3));
+        run(&mut e, &mut db, &audio, 0.5);
+        let b = &e.current().unwrap().item;
+        assert_eq!((b.title.as_str(), b.marks.start, b.marks.end), ("B", 0.0, 60.0));
+    }
+
+    /// Par la case, par le bouton, ou par le bouton enclenché pendant la chanson : elle s'éteint après son refrain au
+    /// lieu de continuer sous la suivante. Une chanson entière sans fondu, elle, va toujours au bout de son fichier.
+    #[test]
+    fn apres_son_refrain_la_chanson_s_eteint() {
+        for (only, button, during, off) in [(true, false, false, true), (false, true, false, true), (false, false, true, true), (false, false, false, false)] {
+            let (mut e, mut db, audio, path) = moteur();
+            let mut a = PlaylistItem { path: path.clone(), refrain_only: only, ..item(ItemKind::Song, "A", if off { 60.0 } else { 0.3 }, 0.0, 0.0) };
+            if off {
+                (a.marks.refrain_in, a.marks.refrain_out) = (0.05, 0.35);
+            }
+            db.queue = vec![a, PlaylistItem { path: path.clone(), ..item(ItemKind::Song, "B", 60.0, 0.0, 0.0) }];
+            e.refrain = button;
+            run(&mut e, &mut db, &audio, 0.1);
+            e.refrain |= during;
+            run(&mut e, &mut db, &audio, 0.45);
+            assert_eq!(e.current().unwrap().item.title, "B");
+            let a = e.decks.iter().find(|d| d.item.title == "A").map(|d| d.fade.map(|f| f.1));
+            assert_eq!(a.flatten(), off.then_some(crate::refrain::FADE), "case {only}, bouton {button}, pendant {during}");
+        }
+    }
+
+    /// Un écran superposé passe spot après spot, jamais tous à la fois.
+    #[test]
+    fn un_ecran_superpose_passe_un_spot_a_la_fois() {
+        let (mut e, mut db, audio, path) = moteur();
+        db.queue = vec![PlaylistItem { path: path.clone(), ..item(ItemKind::Song, "A", 60.0, 0.0, 0.0) }];
+        run(&mut e, &mut db, &audio, 0.1);
+        let spots = (0..3).map(|i| PlaylistItem { uid: 900 + i, path: path.clone(), ..item(ItemKind::Spot, &format!("S{i}"), 0.4, 0.0, 0.0) }).collect();
+        e.overlay_ads(&mut db, &audio, spots);
+        let now = |e: &Engine| e.decks.iter().filter(|d| d.role == Role::Overlay && d.fade.is_none() && d.pos() < d.item.marks.end).map(|d| d.item.title.clone()).collect::<Vec<_>>();
+        assert_eq!(now(&e), ["S0"]);
+        run(&mut e, &mut db, &audio, 0.55);
+        assert_eq!(now(&e), ["S1"]);
+        run(&mut e, &mut db, &audio, 0.45);
+        assert_eq!(now(&e), ["S2"]);
+    }
+
+    /// « Arrêter l'automatisation » pendant un bloc enchaîné : l'objet en cours finit, le reste du bloc attend.
+    #[test]
+    fn stop_auto_arrete_aussi_le_bloc() {
+        for stop in [false, true] {
+            let (mut e, mut db, audio, path) = moteur();
+            db.queue = (0..3).map(|i| PlaylistItem { uid: 900 + i, path: path.clone(), ..item(ItemKind::Song, &format!("S{i}"), 0.4, 0.0, 0.0) }).collect();
+            e.chain = (900..903).map(|u| (u, 5)).collect();
+            e.set_mode(Mode::Manual);
+            e.next(&mut db, &audio);
+            run(&mut e, &mut db, &audio, 0.1);
+            assert_eq!(e.current().unwrap().item.title, "S0");
+            if stop {
+                e.run_actions(&mut db, &[Command::StopAutomation]);
+            }
+            run(&mut e, &mut db, &audio, 0.6);
+            assert_eq!(db.queue.len(), if stop { 2 } else { 1 });
+        }
+    }
+
+    /// Un extrait s'arrête à sa fin, même avec « Ignorer mix fin », et « Répétition » ne le reprend pas.
+    #[test]
+    fn un_refrain_s_arrete_a_sa_fin() {
+        let (mut e, mut db, audio, path) = moteur();
+        let song = PlaylistItem { path: path.clone(), ..item(ItemKind::Song, "A", 60.0, 0.0, 0.0) };
+        db.queue = vec![crate::refrain::before(&song, (0.0, 0.3)), song];
+        (e.ignore_mix_end, e.repeat) = (true, true);
+        run(&mut e, &mut db, &audio, 0.1);
+        assert!(e.current().unwrap().item.refrain);
+        run(&mut e, &mut db, &audio, 0.5);
+        let d = e.current().unwrap();
+        assert!(!d.item.refrain && d.item.title == "A" && db.queue.is_empty());
+        // Il s'éteint sous la suite au lieu de continuer jusqu'au bout du fichier.
+        assert!(e.decks.iter().all(|d| !d.item.refrain || d.fade.is_some()));
+    }
+
+    /// Une voix parlée sur un refrain : il continue, baissé, et ne s'éteint qu'à son Next, ou au départ de la suivante.
+    #[test]
+    fn une_voix_sur_un_refrain_le_laisse_aller_a_next() {
+        for (voice, early) in [(3.0, false), (0.5, true)] {
+            let (mut e, mut db, audio, path) = moteur();
+            let song = PlaylistItem { path: path.clone(), ..item(ItemKind::Song, "A", 60.0, 0.0, 0.0) };
+            let mut r = crate::refrain::before(&song, (0.0, 1.2));
+            r.marks.outro = 0.3;
+            db.queue = vec![r, PlaylistItem { path: path.clone(), ..item(ItemKind::VoiceTrack, "V", voice, 0.0, 0.0) }, song];
+            let fades = |e: &Engine| e.decks.iter().find(|d| d.item.refrain).map(|d| d.fade.is_some());
+            run(&mut e, &mut db, &audio, 0.6);
+            assert_eq!((e.current().unwrap().item.title.as_str(), fades(&e)), ("V", Some(false)), "il continue sous la voix");
+            run(&mut e, &mut db, &audio, 0.4);
+            assert_eq!(fades(&e), Some(early), "avant Next, seule la suivante l'éteint");
+            run(&mut e, &mut db, &audio, 0.4);
+            assert_eq!(fades(&e), Some(true));
+        }
     }
 
     #[test]

@@ -1638,7 +1638,7 @@ impl App {
                     }
 
                     if resp.clicked() {
-                        let (ctrl, shift) = ui.input(|i| (i.modifiers.ctrl, i.modifiers.shift));
+                        let (ctrl, shift) = ui.input(|i| (i.modifiers.command, i.modifiers.shift));
                         if shift {
                             if let Some(a) = self.w.lib.last_clicked {
                                 self.w.lib.selected.extend(shown_between(row_ids, a, s.id));
@@ -2621,7 +2621,7 @@ impl App {
                     } else {
                         t!("Glisser un point : le déplacer  ·  Molette : zoom  ·  Clic droit : insérer")
                     };
-                    small_label(ui, help);
+                    small_hint(ui, help);
                     right(ui, |ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
                         let span = ps.zoom.1 - ps.zoom.0;
@@ -3343,6 +3343,11 @@ impl App {
         (it.path, it.marks, it.fade_out) = (s.path.clone(), s.marks.clone(), s.fade_out);
         (it.lufs, it.peak, it.points) = (s.lufs, s.peak, Points::Done);
         let it = it.clone();
+        self.status = tf!("Points de mix sauvegardés : {}", it.title);
+        // Les bornes d'un refrain ne valent que pour sa ligne : la chanson garde les siennes.
+        if it.refrain {
+            return;
+        }
         self.db.remember_bed(&it);
         if self.can(|l| l.playlists).edit.0 {
             self.spread_points(&s.path, &old, &s.marks, s.fade_out);
@@ -3351,7 +3356,6 @@ impl App {
             crate::model::adopt_points(self.db.queue.iter_mut(), &s.path, &old, &s.marks, s.fade_out);
         }
         self.share_file(&it);
-        self.status = tf!("Points de mix sauvegardés : {}", it.title);
     }
 
     /// Fiches que le verrouillage laisse changer.
@@ -3659,7 +3663,7 @@ impl App {
                     ];
                     let resp = grid_row(ui, &cells, &widths, sel, ui.id().with(("jng", j.id)));
                     if resp.clicked() {
-                        let (ctrl, shift) = ui.input(|i| (i.modifiers.ctrl, i.modifiers.shift));
+                        let (ctrl, shift) = ui.input(|i| (i.modifiers.command, i.modifiers.shift));
                         if shift {
                             if let Some(last) = self.w.jingle.last_clicked {
                                 self.w.jingle.selected_ids.extend(shown_between(&row_ids, last, j.id));
@@ -3736,7 +3740,7 @@ impl App {
                 egui::ScrollArea::vertical().id_salt("jingle_batch_scroll").auto_shrink([false, false]).show(ui, |ui| {
                     let iw = ui.available_width();
                     heading(ui, &tf!("Modification groupée ({nsel})"));
-                    note(ui, t!("Appliquez un titre numéroté, une famille, un groupe ou des restrictions de diffusion à toute la sélection."));
+                    hint(ui, t!("Appliquez un titre numéroté, une famille, un groupe ou des restrictions de diffusion à toute la sélection."));
                     ui.add_space(6.0);
                     form(ui, t!("Titre de base (numéroté 1, 2, 3...)"), |ui| {
                         lock::gate(ui, can.edit, |ui| field(ui, &mut self.w.jingle.batch_title, iw, t!("Ex: Jingle Matinale"), false));
@@ -4033,7 +4037,7 @@ impl App {
             }
             if self.w.ple.list_tab == 3 {
                 heading(ui, t!("Corbeille"));
-                note(ui, t!("Clic droit sur une playlist pour la remettre en playlist, en modèle ou en archive."));
+                hint(ui, t!("Clic droit sur une playlist pour la remettre en playlist, en modèle ou en archive."));
                 let days = self.db.settings.bin_days;
                 if days > 0 {
                     note(ui, &tf!("Suppression définitive et automatique après {days} jour(s) dans la corbeille."));
@@ -4212,13 +4216,15 @@ impl App {
                 let e = &mut self.w.ple.edit;
                 if e.kind == PlaylistKind::Template {
                     heading(ui, t!("Modèle d'émission"));
-                    note(ui, t!("Un modèle sert uniquement de squelette (créneaux de chansons aléatoires, jingles, etc.). Il ne possède pas d'horaire de diffusion."));
+                    hint(ui, t!("Un modèle sert uniquement de squelette (créneaux de chansons aléatoires, jingles, etc.). Il ne possède pas d'horaire de diffusion."));
                     self.batch_panel(ui, rw - 44.0);
-                    ui.add_space(14.0);
-                    heading(ui, t!("Autres façons de l'utiliser"));
-                    note(ui, t!("Double-cliquez dans la grille pour insérer des créneaux, puis cliquez sur « Élaborer » pour voir de vrais titres à la place des créneaux. « Rétablir modèle » remet les créneaux. Pour garder le résultat comme playlist, cliquez sur « Sauver » depuis l'onglet Playlists."));
+                    if hints() {
+                        ui.add_space(14.0);
+                        heading(ui, t!("Autres façons de l'utiliser"));
+                    }
+                    hint(ui, t!("Double-cliquez dans la grille pour insérer des créneaux, puis cliquez sur « Élaborer » pour voir de vrais titres à la place des créneaux. « Rétablir modèle » remet les créneaux. Pour garder le résultat comme playlist, cliquez sur « Sauver » depuis l'onglet Playlists."));
                     ui.add_space(6.0);
-                    note(ui, t!("Vous pouvez aussi appeler ou insérer un modèle à l'intérieur d'un autre modèle ou d'une playlist (double-clic → Insérer → Modèle) : son contenu est généré automatiquement au moment du passage à l'antenne."));
+                    hint(ui, t!("Vous pouvez aussi appeler ou insérer un modèle à l'intérieur d'un autre modèle ou d'une playlist (double-clic → Insérer → Modèle) : son contenu est généré automatiquement au moment du passage à l'antenne."));
                     return;
                 }
                 let is_archive = matches!(e.kind, PlaylistKind::Archived | PlaylistKind::Trashed);
@@ -4240,7 +4246,7 @@ impl App {
                             e.start_second = secs % 60;
                         }
                     });
-                    small_label(ui, if e.append_previous { t!("La playlist est ajoutée à son horaire derrière celle en cours, sans la remplacer.") } else { t!("La playlist est lancée à son horaire et remplace directement celle en cours (elle n'est pas ajoutée à la suite).") });
+                    small_hint(ui, if e.append_previous { t!("La playlist est ajoutée à son horaire derrière celle en cours, sans la remplacer.") } else { t!("La playlist est lancée à son horaire et remplace directement celle en cours (elle n'est pas ajoutée à la suite).") });
                     ui.add_space(4.0);
                     form(ui, t!("Date de début"), |ui| date_edit(ui, "pl_start_date", &mut e.start_date, rw - 44.0, t!("Toutes les dates")));
                     form(ui, t!("Date de fin"), |ui| crate::windows::end_edit(ui, "pl_end_date", &mut e.end_date, rw - 44.0, t!("Jour unique si début seul")));
@@ -4265,7 +4271,7 @@ impl App {
                         (&mut e.ignore_distance, t!("Ignorer les règles Day part"), t!("Ni délai entre un même artiste, album ou titre, ni règle de la veille.")),
                     ] {
                         check(ui, flag, label);
-                        small_label(ui, desc);
+                        small_hint(ui, desc);
                         ui.add_space(3.0);
                     }
                 }));
@@ -4494,6 +4500,7 @@ impl App {
         let mut preview_item_idx: Option<usize> = None;
         let mut props_item_idx: Option<usize> = None;
         let mut mix_idx: Option<usize> = None;
+        let mut refrain_idx: Option<usize> = None;
         let mut insert_at_idx: Option<usize> = None;
         let mut send_top_idx: Option<usize> = None;
         let mut stream_open: Option<Option<u64>> = None;
@@ -4557,7 +4564,7 @@ impl App {
                     };
                     let props_cell = Cell::new(props_text.clone()).fg(props_fg);
                     let cells = [
-                        Cell::icon(kind_icon(it.kind)),
+                        Cell::icon(widgets::item_icon(it)),
                         Cell::num(fmt_hms(t as i64)),
                         Cell::num((i + 1).to_string()).fg(if voice { K_VOICE() } else { MUTED() }).center(),
                         Cell::song(artist, name).fg(if matches!(it.kind, ItemKind::Delay | ItemKind::Command) { MUTED() } else { SOFT() }),
@@ -4605,7 +4612,7 @@ impl App {
                     if on_eli {
                         remove = key.0.then_some(i);
                     } else {
-                        let (ctrl, shift) = ui.input(|inp| (inp.modifiers.ctrl, inp.modifiers.shift));
+                        let (ctrl, shift) = ui.input(|inp| (inp.modifiers.command, inp.modifiers.shift));
                         self.w.ple.click(i, ctrl, shift);
                     }
                 }
@@ -4723,6 +4730,10 @@ impl App {
                         replace_rand_idx = Some(i);
                         ui.close_menu();
                     }
+                    if menu_row(ui, tinted(Icon::Refrain), t!("Ajouter le refrain avant"), key.when(crate::refrain::of(&self.db, it).is_some())) {
+                        refrain_idx = Some(i);
+                        ui.close_menu();
+                    }
                     if menu_row(ui, tinted(Icon::SendTop), t!("Envoi vers n. 1"), key.when(i > 0)) {
                         send_top_idx = Some(i);
                         ui.close_menu();
@@ -4775,7 +4786,7 @@ impl App {
             ui.painter().rect_filled(r, 6.0, if hov { CARD() } else { PANEL() });
             left(ui.painter(), r.with_min_x(r.left() + widths[0]), &fmt_hms(t as i64), mono(12.0), MUTED());
             let tr = r.with_min_x(r.left() + widths[..3].iter().sum::<f32>());
-            let add_hint = if key.0 { tf!("{G_PLUS}  Double-clic gauche pour insérer  ·  Ctrl/Maj+clic : sélection multiple") } else { lock::locked_label(t!("Verrouillé : consultation seule")) };
+            let add_hint = if key.0 && hints() { tf!("{G_PLUS}  Double-clic gauche pour insérer  ·  Ctrl/Maj+clic : sélection multiple") } else if key.0 { tf!("{G_PLUS}  Insérer") } else { lock::locked_label(t!("Verrouillé : consultation seule")) };
             left(ui.painter(), tr, &add_hint, reg(12.0), if hov && key.0 { TEXT() } else { MUTED() });
             if key.0 && widgets::double_click(ui, &resp) {
                 self.w.insert_to_editor = true;
@@ -4920,6 +4931,9 @@ impl App {
         }
         if let Some(idx) = mix_idx {
             self.open_mix_editor_in(idx, true);
+        }
+        if let Some(idx) = refrain_idx {
+            self.add_refrain(idx, true);
         }
         if let Some(idx) = insert_at_idx {
             self.w.insert_to_editor = true;
@@ -5148,7 +5162,7 @@ impl App {
     }
 
     fn spot_packaging(&mut self, ui: &mut Ui) {
-        note(
+        hint(
             ui,
             t!("Créez un ou plusieurs habillages (jingles, fichiers, chansons, créneaux aléatoires…) joués avant, entre chaque spot et après la publicité, puis choisissez l'habillage voulu dans chaque séquence."),
         );
@@ -5263,7 +5277,7 @@ impl App {
                             }
                         });
                     });
-                    small_label(ui, desc);
+                    small_hint(ui, desc);
                     ui.add_space(4.0);
                     if list.is_empty() {
                         small_label(ui, t!("Aucun élément défini — cliquez sur « Insérer » pour ajouter un habillage."));
@@ -5620,12 +5634,12 @@ impl App {
                     });
                 }
                 check(ui, &mut seq.rotation, t!("Rotation interne (ordre des spots)"));
-                small_label(
+                small_hint(
                     ui,
                     t!("Fait tourner aléatoirement l'ordre des spots à l'intérieur de cette séquence."),
                 );
                 check(ui, &mut seq.group_rotation, t!("Alterner les horaires (même nom)"));
-                small_label(
+                small_hint(
                     ui,
                     t!("Attention : inverse chaque jour les spots entre les séquences actives portant le même nom pour varier leurs heures de passage, ce qui ne respecte plus les horaires programmés à une date spécifique."),
                 );
@@ -6061,7 +6075,7 @@ impl App {
                 }
             });
         });
-        note(ui, t!("Chaque événement s'exécute à l'heure exacte indiquée selon les jours et la période de dates configurés."));
+        hint(ui, t!("Chaque événement s'exécute à l'heure exacte indiquée selon les jours et la période de dates configurés."));
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if action(ui, Look::Primary, G_PLUS, t!("Nouvel événement"), can.add) {
@@ -6204,7 +6218,7 @@ impl App {
                 let mut events = events.borrow_mut();
                 if sel_set.len() > 1 {
                     heading(ui, &tf!("{} événements sélectionnés", sel_set.len()));
-                    note(ui, t!("Utilisez les actions ci-dessous pour modifier la sélection en lot."));
+                    hint(ui, t!("Utilisez les actions ci-dessous pour modifier la sélection en lot."));
                     ui.add_space(10.0);
                     if btn(ui, Look::Primary, t!("Activer la sélection"), vec2(w, 34.0), can.edit).clicked() {
                         for e in events.iter_mut().filter(|e| sel_set.contains(&e.id)) {
@@ -6263,7 +6277,7 @@ impl App {
                 check(ui, &mut e.loop_only, t!("Seulement pendant une playlist en boucle"));
                 check(ui, &mut e.alternate, t!("Alterner les horaires (même titre)"));
                 if e.alternate {
-                    small_label(ui, t!("Chaque jour, les événements actifs du même titre qui ont cette case cochée échangent leur contenu : chacun change d'horaire."));
+                    small_hint(ui, t!("Chaque jour, les événements actifs du même titre qui ont cette case cochée échangent leur contenu : chacun change d'horaire."));
                     if turns.len() > 1 {
                         small_label(ui, t!("Aujourd'hui :"));
                         for (id, line) in &turns {
@@ -6314,13 +6328,13 @@ impl App {
                 });
                 match &mut e.action {
                     EventAction::Run(l) => {
-                        note(ui, t!("Ces actions s'exécutent l'une après l'autre, à l'heure de l'événement. « Ici » veut dire en tête de la playlist à l'antenne."));
+                        hint(ui, t!("Ces actions s'exécutent l'une après l'autre, à l'heure de l'événement. « Ici » veut dire en tête de la playlist à l'antenne."));
                         let old = l.clone();
                         ui.push_id(e.id, |ui| crate::action_list::list_edit(ui, "ev", l, &mut list_state, &cx, w));
                         let new = l.clone();
                         crate::action_list::follow_names(&old, &new, l);
                     }
-                    EventAction::Nothing => note(ui, t!("Événement vide : à cet horaire, rien n'est chargé à l'antenne. Utile pour laisser un horaire libre dans une alternance.")),
+                    EventAction::Nothing => hint(ui, t!("Événement vide : à cet horaire, rien n'est chargé à l'antenne. Utile pour laisser un horaire libre dans une alternance.")),
                     EventAction::PlayFile(p) => {
                         form(ui, t!("Fichier"), |ui| {
                             ui.horizontal(|ui| {
@@ -6386,7 +6400,7 @@ impl App {
                                 }
                             });
                         });
-                        note(ui, t!("Seules les infos dont les dates le permettent passent. S'il n'y en a aucune, rien n'est chargé."));
+                        hint(ui, t!("Seules les infos dont les dates le permettent passent. S'il n'y en a aucune, rien n'est chargé."));
                     }
                     EventAction::TriggerEvent(id) => {
                         form(ui, t!("Événement à déclencher"), |ui| {
@@ -6463,10 +6477,10 @@ impl App {
                     }
                     EventAction::TimeStretch { hourly, at } => {
                         form(ui, t!("Finir la chanson à"), |ui| crate::windows::when_edit(ui, "ev_goal", hourly, at, w));
-                        note(ui, t!("Les chansons sont légèrement accélérées ou ralenties, sans changer de hauteur, pour que l'une d'elles se termine à cette heure. Celle qui passe déjà n'est pas modifiée."));
-                        note(ui, t!("Plus l'événement démarre tôt, mieux il tombe juste : par exemple toutes les heures à 05 min pour finir à l'heure pile. L'intensité maximum se règle dans Configuration > Time stretch."));
+                        hint(ui, t!("Les chansons sont légèrement accélérées ou ralenties, sans changer de hauteur, pour que l'une d'elles se termine à cette heure. Celle qui passe déjà n'est pas modifiée."));
+                        hint(ui, t!("Plus l'événement démarre tôt, mieux il tombe juste : par exemple toutes les heures à 05 min pour finir à l'heure pile. L'intensité maximum se règle dans Configuration > Time stretch."));
                     }
-                    EventAction::FitLast => note(ui, t!("Pendant un time stretch, la dernière chanson avant l'heure visée est remplacée par celle, parmi les chansons permises à cette place, qui fait finir au plus près de l'heure. Sans effet s'il n'y a pas de time stretch en cours, ou si la playlist tombe déjà juste.")),
+                    EventAction::FitLast => hint(ui, t!("Pendant un time stretch, la dernière chanson avant l'heure visée est remplacée par celle, parmi les chansons permises à cette place, qui fait finir au plus près de l'heure. Sans effet s'il n'y a pas de time stretch en cours, ou si la playlist tombe déjà juste.")),
                     EventAction::SetEncoder { index, .. } => {
                         form(ui, t!("Encodeur"), |ui| {
                             let cur = match *index {
@@ -6515,7 +6529,7 @@ impl App {
                     });
                     if matches!(e.action, EventAction::PlayFile(_) | EventAction::DatedFile(_)) && e.timing != EventTiming::Overlay {
                         check(ui, &mut e.lock_first, t!("Verrouiller en première position"));
-                        small_label(ui, t!("Reste en tête de file même si une playlist, une publicité ou un autre événement se charge (ex. top horaire)."));
+                        small_hint(ui, t!("Reste en tête de file même si une playlist, une publicité ou un autre événement se charge (ex. top horaire)."));
                     }
                     if e.timing == EventTiming::AtPosition {
                         form(ui, t!("Position dans la liste"), |ui| {
@@ -6703,7 +6717,7 @@ impl App {
             title(ui, t!("Enregistrements programmés"));
             small_label(ui, &tf!("{} enregistrement(s)", self.db.scheduled_recordings.len()));
         });
-        note(
+        hint(
             ui,
             t!("Programmez vos enregistrements (émissions, tranches horaires) avec récurrence hebdomadaire, intervalle de dates et choix du traitement VST. Ctrl+clic, Maj+clic ou Ctrl+A pour la sélection multiple."),
         );
@@ -6855,7 +6869,7 @@ impl App {
                 let mut recs = recs.borrow_mut();
                 if sel_set.len() > 1 {
                     heading(ui, &tf!("{} enregistrements sélectionnés", sel_set.len()));
-                    note(ui, t!("Utilisez les actions ci-dessous pour modifier la sélection en lot."));
+                    hint(ui, t!("Utilisez les actions ci-dessous pour modifier la sélection en lot."));
                     ui.add_space(10.0);
                     if btn(ui, Look::Primary, t!("Activer la sélection"), vec2(w, 34.0), can.edit).clicked() {
                         for r in recs.iter_mut().filter(|r| sel_set.contains(&r.id)) {
@@ -6934,11 +6948,7 @@ impl App {
                     ui.add_space(8.0);
                     form(ui, t!("Date de fin (optionnelle)"), |ui| date_edit(ui, "srec_to", &mut r.date_to, (w - 16.0) * 0.5, t!("AAAA-MM-JJ")));
                 });
-                ui.label(
-                    RichText::new(t!("Les jours cochés ci-dessus restent respectés à l'intérieur de la période choisie."))
-                        .font(reg(11.0))
-                        .color(MUTED()),
-                );
+                small_hint(ui, t!("Les jours cochés ci-dessus restent respectés à l'intérieur de la période choisie."));
                 ui.add_space(4.0);
                 check(ui, &mut r.apply_dsp, t!("Appliquer le traitement VST (MasterMe / Stereo Tools)"));
                 if running.is_some() && r.apply_dsp {

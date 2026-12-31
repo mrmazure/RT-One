@@ -381,7 +381,7 @@ impl App {
                 }
             });
         });
-        note(ui, t!("Récupérez automatiquement un fichier depuis une adresse web, par exemple une émission chaque lundi à 14 h."));
+        hint(ui, t!("Récupérez automatiquement un fichier depuis une adresse web, par exemple une émission chaque lundi à 14 h."));
         ui.add_space(4.0);
         let running: std::collections::BTreeMap<u64, String> = self.downloads.iter().map(|r| (r.id, r.st.whole().status.clone())).collect();
         let sel = self.w.download_sel;
@@ -508,7 +508,7 @@ impl App {
                     });
                 });
                 });
-                note(ui, t!("Chaque échec est noté dans le journal des erreurs."));
+                hint(ui, t!("Chaque échec est noté dans le journal des erreurs."));
                 ui.add_space(8.0);
                 if let Some(s) = running.get(&d.id) {
                     ui.add(egui::Label::new(RichText::new(s).color(ACCENT_TEXT())).wrap());

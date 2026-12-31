@@ -217,3 +217,51 @@ fn ecran_toujours_entier() {
     gather_ads(&mut l, None);
     assert_eq!((l[0].kind, l.iter().filter(|i| i.sequence_id == Some(11)).count(), l[n - 2].title.as_str()), (ItemKind::SequenceMarker, n - 2, "A"));
 }
+
+/// « Ignorer mix fin » : la chanson va au bout de son fichier au lieu d'enchaîner à son Next, sans toucher à ses points.
+#[test]
+fn ignorer_mix_fin_va_au_bout() {
+    let path = std::env::temp_dir().join(format!("rtone_mix_fin_{}.wav", std::process::id()));
+    let spec = hound::WavSpec { channels: 1, sample_rate: 8000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+    let mut w = hound::WavWriter::create(&path, spec).unwrap();
+    (0..16_000).for_each(|i| w.write_sample(if i % 20 < 10 { 9000i16 } else { -9000 }).unwrap());
+    w.finalize().unwrap();
+    let file = |title: &str| PlaylistItem { path: path.to_string_lossy().to_string(), fade_out: 0.3, ..song(title, 0.8) };
+    // Position de A au dernier passage avant B ; `off` : le bouton est relâché à cet endroit.
+    let leaves = |on: bool, off: f64, refrain: bool, voice: bool| {
+        let mut s = file("A");
+        s.marks.outro = 0.5;
+        if refrain {
+            (s.marks.refrain_in, s.marks.refrain_out) = (0.1, 0.6);
+        }
+        let b = if voice { PlaylistItem { kind: ItemKind::VoiceTrack, ..file("B") } } else { file("B") };
+        let (mut e, mut db, a) = start(vec![s, b]);
+        (e.ignore_mix_end, e.refrain) = (on, refrain);
+        let (mut at, t0) = (0.0, Instant::now());
+        while t0.elapsed().as_secs() < 10 {
+            e.tick(&mut db, &a, &|_, _| 0.0);
+            match e.current() {
+                Some(d) if d.item.title == "A" => {
+                    at = d.pos();
+                    assert!(refrain || d.item.marks.end == 0.8);
+                }
+                Some(_) => break,
+                None => {}
+            }
+            if at >= off {
+                e.ignore_mix_end = false;
+            }
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        at
+    };
+    let never = f64::INFINITY;
+    let near = |got: f64, want: f64| assert!((got - want).abs() < 0.15, "{got} au lieu de {want}");
+    near(leaves(false, never, false, false), 0.8);
+    near(leaves(true, never, false, false), 2.0);
+    near(leaves(true, never, false, true), 2.0);
+    near(leaves(true, 0.4, false, false), 0.8);
+    near(leaves(true, 1.2, false, false), 1.2);
+    near(leaves(true, never, true, false), 0.6);
+    let _ = std::fs::remove_file(&path);
+}
