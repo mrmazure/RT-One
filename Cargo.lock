@@ -3589,9 +3589,10 @@ version = "1.0.0"
 
 [[package]]
 name = "rt-one"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "base64",
+ "block2 0.6.2",
  "cc",
  "chrono",
  "core-foundation-sys",
@@ -3604,6 +3605,7 @@ dependencies = [
  "icu_normalizer",
  "image",
  "keyring",
+ "libc",
  "lofty",
  "midir",
  "objc2 0.6.5",
