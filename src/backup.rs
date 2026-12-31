@@ -188,6 +188,7 @@ impl Backup {
         }
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
+            crate::priority::low();
             ready();
             let _ = tx.send(run(&crate::model::data_dir(), crate::ntp::now().naive_local(), keep_days));
         });
@@ -201,6 +202,7 @@ impl Backup {
         }
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
+            crate::priority::low();
             ready();
             let tmp = dest.with_extension("tmp");
             let _ = tx.send(pack(&crate::model::data_dir(), &dest, &tmp, seal()).map(|_| dest));

@@ -277,6 +277,7 @@ impl Bus {
 /// Passe les paquets de la carte au bus. Une boucle de carte son n'envoie rien quand rien ne joue : le silence est alors
 /// ajouté ici, pour qu'une heure de pige dure une heure. `beat` est appelé à chaque vrai paquet.
 fn relay(rx: Receiver<Vec<i16>>, tx: &Sender<Packet>, looped: Option<(u32, u16)>, beat: &dyn Fn()) {
+    crate::priority::realtime();
     let mut last = Instant::now();
     // Échantillons de silence déjà ajoutés depuis le dernier paquet.
     let mut filled = 0usize;
@@ -340,6 +341,7 @@ fn run(
     subs: Subs,
     level: Arc<AtomicU32>,
 ) {
+    crate::priority::realtime();
     let mut held = 0f32;
     loop {
         let (mut v, voice) = match rx.recv_timeout(Duration::from_millis(200)) {

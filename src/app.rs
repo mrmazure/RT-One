@@ -65,6 +65,9 @@ pub struct App {
     pub right_tab: RightTab,
     pub w: Wins,
     pub status: String,
+    /// Message affiché et depuis quand ; dernier message de sauvegarde.
+    told: (String, Instant),
+    saved_at: String,
     last_save: Instant,
     pub saver: crate::saver::Saver,
     /// Questions déjà signalées dans la barre des tâches.
@@ -171,6 +174,8 @@ pub struct App {
     remote_cat_sync: Option<Instant>,
     remote_live_sync: Option<Instant>,
     pub cfg_unlocked: bool,
+    /// macOS n'a pas ouvert le Trousseau à temps : ce qui a besoin d'un mot de passe attend.
+    vault_wait: bool,
     pub made_here: std::collections::HashSet<u64>,
     pub pin_prompt_open: bool,
     pub pin_input: String,
@@ -265,7 +270,9 @@ impl App {
         }
         let mixer0 = db.settings.master_volume as f32 / 100.0;
         let last_on_air_sig = on_air_hash(None, &db.queue, engine.on_air_list());
-        let ftp = crate::ftp::Ftp::new(&db.ftp, !muted);
+        let no_ftp = Default::default();
+        // Sans son mot de passe, l'envoi FTP serait refusé : `tick_ftp` donne ses réglages dès qu'il est lu.
+        let ftp = crate::ftp::Ftp::new(if crate::secret::late() { &no_ftp } else { &db.ftp }, !muted);
         let mut app = App {
             db,
             audio,
@@ -287,6 +294,8 @@ impl App {
             right_tab: RightTab::Histoire,
             w: Wins::default(),
             status,
+            told: (String::new(), Instant::now()),
+            saved_at: String::new(),
             last_save: Instant::now(),
             saver: crate::saver::Saver::new(),
             missed_seen: 0,
@@ -370,6 +379,7 @@ impl App {
             remote_cat_sync: None,
             remote_live_sync: None,
             cfg_unlocked: false,
+            vault_wait: crate::secret::late(),
             made_here: Default::default(),
             pin_prompt_open: false,
             pin_input: String::new(),
@@ -383,19 +393,53 @@ impl App {
             app.updater.check(false);
             crate::ping::start("rtone", crate::model::data_dir(), app.db.settings.usage_stats);
         }
-        let n = crate::secret::unread();
-        if n > 0 {
-            let t = tf!("{n} mot(s) de passe n'ont pas pu être lus sur ce PC : entrez-les de nouveau dans la Configuration");
-            app.messages.push(t.clone());
-            app.status = t;
-        }
-        if !muted && crate::secret::in_clear() {
-            app.messages.push(t!("Le coffre de mots de passe de ce système ne répond pas : les mots de passe sont gardés en clair dans le dossier de données").into());
+        if app.vault_wait {
+            if crate::secret::unread() > 0 {
+                app.announce(t!("Répondez à macOS, qui demande l'accès au Trousseau. L'antenne tourne, mais les encodeurs, le FTP et le contrôle à distance attendent leurs mots de passe").into());
+            }
+        } else {
+            app.say_passwords();
         }
         app
     }
 
+    /// Mots de passe illisibles, ou gardés en clair faute de coffre.
+    fn say_passwords(&mut self) {
+        let n = crate::secret::unread();
+        if n > 0 {
+            let t = tf!("{n} mot(s) de passe n'ont pas pu être lus sur ce PC : entrez-les de nouveau dans la Configuration");
+            self.messages.push(t.clone());
+            self.status = t;
+        }
+        if self.screenshot.is_none() && crate::secret::in_clear() {
+            self.messages.push(t!("Le coffre de mots de passe de ce système ne répond pas : les mots de passe sont gardés en clair dans le dossier de données").into());
+        }
+    }
+
+    /// Le Trousseau a répondu, oui ou non : ce qui attendait un mot de passe démarre.
+    fn vault_tick(&mut self) {
+        if !self.vault_wait || crate::secret::waiting() {
+            return;
+        }
+        self.vault_wait = false;
+        let held = crate::secret::unread() > 0;
+        crate::secret::fill(&mut self.db);
+        if held && crate::secret::unread() == 0 {
+            self.announce(t!("Mots de passe lus dans le Trousseau").into());
+        }
+        self.say_passwords();
+        for i in self.enc_watch.retry.keys().copied().collect::<Vec<_>>() {
+            self.start_encoder_auto(i);
+        }
+        // Un mot de passe entré pendant l'attente a pu être écrit en clair.
+        self.save();
+    }
+
     pub fn sync_remote(&mut self) {
+        // Sans leurs mots de passe, tous les comptes seraient refusés.
+        if self.vault_wait && crate::secret::unread() > 0 {
+            return;
+        }
         let mut cfg = self.db.settings.remote.clone();
         crate::cert::set(cfg.enabled && cfg.trusted_cert && self.screenshot.is_none() && !cfg!(test));
         let want_key = (cfg.enabled, cfg.port);
@@ -501,7 +545,7 @@ impl App {
         let alerts = self.silent_sources().iter().map(|(s, name)| tf!("Aucun signal sur : {} ({:.0} s)", name, s.no_signal_secs())).chain(off).chain(self.net_alert()).chain(self.card_alert()).collect();
         let (cur_title, cur_pos, cur_len) = match self.engine.current() {
             // Temps d'antenne : une chanson accélérée ou ralentie n'avance pas à la vitesse de son fichier.
-            Some(d) => (self.replay_title().map_or_else(|| d.item.title.clone(), String::from), (d.pos() - d.item.marks.start) / d.item.speed, d.item.length() / d.item.speed),
+            Some(d) => (self.replay_title().map_or_else(|| d.item.title.clone(), String::from), (d.pos() - d.item.marks.start) / d.item.speed, d.length() / d.item.speed),
             None => (String::new(), 0.0, 0.0),
         };
         let status = crate::remote::RemoteStatus {
@@ -594,7 +638,7 @@ impl App {
             let (cur, cur_pos, cur_len, intro_left, outro_left) = match self.engine.current() {
                 Some(d) => {
                     let pos = (d.pos() - d.item.marks.start).max(0.0);
-                    let len = d.item.length();
+                    let len = d.length();
                     let intro_l = (d.item.marks.intro - d.pos()).max(0.0);
                     let outro_l = if d.item.marks.outro > d.item.marks.start { (d.item.marks.outro - d.pos()).max(0.0) } else { (len - pos).max(0.0) };
                     let v = d.item.speed;
@@ -1000,6 +1044,9 @@ impl App {
             self.encoders.push(None);
         }
         let cfg = self.db.webcast.encoders[i].clone();
+        if self.vault_wait && cfg.password.is_empty() && cfg.kind != crate::streaming::ServerKind::Internal {
+            return Err(t!("son mot de passe est dans le Trousseau, que macOS n'a pas encore ouvert").into());
+        }
         self.encoders[i] = Some(crate::streaming::start_encoder(&cfg, &self.db.webcast, i, &self.bus)?);
         self.enc_watch.retry.remove(&i);
         Ok(())
@@ -1288,7 +1335,7 @@ impl App {
             return;
         }
         // Pas pendant la saisie : une adresse à moitié tapée ne doit pas être contactée.
-        if self.view != View::Config {
+        if self.view != View::Config && !self.vault_wait {
             self.ftp.set_cfg(&self.db.ftp);
         }
         self.tick_now();
@@ -1330,8 +1377,8 @@ impl App {
 
     /// Retient la chanson à l'antenne.
     fn tick_now(&mut self) {
-        // Jingles, publicités et voix ne remplacent pas la chanson annoncée.
-        let Some(it) = self.engine.current().map(|d| &d.item).filter(|i| matches!(i.kind, ItemKind::Song | ItemKind::File | ItemKind::Stream)) else { return };
+        // Jingles, publicités, voix et refrains ne remplacent pas la chanson annoncée.
+        let Some(it) = self.engine.current().map(|d| &d.item).filter(|i| !i.refrain && matches!(i.kind, ItemKind::Song | ItemKind::File | ItemKind::Stream)) else { return };
         // Pour un flux externe, le titre annoncé est celui que le serveur envoie.
         let mut live = self.engine.current().and_then(|d| d.live()).map(|l| l.title()).unwrap_or_default();
         // Un enregistrement de RT One annonce les titres qu'il contient, au moment où ils passent.
@@ -1378,7 +1425,11 @@ impl App {
         let _ = save_on_air(self.air_started(), &self.db.queue, self.engine.on_air_list());
         self.last_on_air_sig = on_air_hash(cur, &self.db.queue, self.engine.on_air_list());
         self.saver.push(&self.db, all);
-        self.status = tf!("Dernière sauvegarde : {}", crate::ntp::now().format("%H:%M:%S"));
+        // Un message qui vient d'arriver reste lisible : l'heure de sauvegarde attend son tour.
+        if self.status.is_empty() || (self.status == self.told.0 && self.told.1.elapsed().as_secs() >= 8) || self.status == self.saved_at {
+            self.saved_at = tf!("Dernière sauvegarde : {}", crate::ntp::now().format("%H:%M:%S"));
+            self.status = self.saved_at.clone();
+        }
         self.last_save = Instant::now();
     }
 
@@ -1622,6 +1673,13 @@ pub fn waits_after(it: &PlaylistItem, t: f64) -> f64 {
 /// Secondes entre le départ de `it` et celui de l'objet suivant ; `after` : ce qui vient derrière lui.
 pub fn advance(it: &PlaylistItem, after: &[PlaylistItem]) -> f64 {
     use crate::voice_track as vt;
+    let cut;
+    let it = if it.chorus(false) {
+        cut = PlaylistItem { marks: it.chorus_marks(), refrain_only: false, ..it.clone() };
+        &cut
+    } else {
+        it
+    };
     // La chanson part la première, et la voix par-dessus.
     if vt::wait(it, after) > 0.0 {
         return 0.0;
@@ -1722,10 +1780,15 @@ impl eframe::App for App {
         std::thread::sleep(FRAME.saturating_sub(self.last_frame.elapsed()));
         self.last_frame = Instant::now();
         self.frame += 1;
+        if self.told.0 != self.status {
+            self.told = (self.status.clone(), Instant::now());
+        }
         ctx.request_repaint();
         // Une capture ne montre que la fenêtre principale : les dialogues y restent dessinés.
         ctx.set_embed_viewports(self.screenshot.is_some());
+        show_hints(!self.db.settings.hide_hints);
 
+        self.vault_tick();
         // ---- moteur
         let keys: Vec<(String, f64)> = self.engine.decks.iter().filter(|d| d.item.kind != ItemKind::Stream).map(|d| (item_key(&d.item), d.item.marks.end)).collect();
         for (key, end) in &keys {
@@ -1906,10 +1969,12 @@ impl eframe::App for App {
         // Titre dynamique de la fenêtre principale.
         // (La fenêtre des propriétés chanson possède sa propre entrée dans la barre des tâches.)
         let ver = crate::updater::display_version(crate::updater::CURRENT_VERSION);
+        // Le nom du programme réglé dans la configuration ; celui des premières versions n'avait pas été choisi.
+        let program = Some(self.db.settings.program.trim()).filter(|p| !p.is_empty() && *p != "PROGRAMME MUSICAL").map_or(String::new(), |p| format!(" - {p}"));
         let win_title = if !self.engine.current_playlist.trim().is_empty() {
-            format!("RT One {ver} - {}", self.engine.current_playlist.trim())
+            format!("RT One {ver}{program} - {}", self.engine.current_playlist.trim())
         } else {
-            format!("RT One {ver}")
+            format!("RT One {ver}{program}")
         };
         let title_id = egui::Id::new("last_win_title");
         let changed = ctx.data(|d| d.get_temp::<String>(title_id)).as_deref() != Some(win_title.as_str());

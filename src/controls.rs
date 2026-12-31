@@ -276,7 +276,7 @@ impl App {
 
     pub(crate) fn controls_page(&mut self, ui: &mut Ui, w: f32) {
         heading(ui, t!("Raccourcis clavier et MIDI"));
-        note(ui, t!("Cliquez sur « Assigner », puis appuyez sur une touche du clavier ou sur un bouton de l'appareil MIDI. Échap pour annuler."));
+        hint(ui, t!("Cliquez sur « Assigner », puis appuyez sur une touche du clavier ou sur un bouton de l'appareil MIDI. Échap pour annuler."));
         ui.add_space(4.0);
         for (what, icon, name, tip) in ALL {
             self.shortcut_row(ui, what, icon, tr(name), tr(tip), w);
@@ -288,7 +288,7 @@ impl App {
             }
         }
         ui.add_space(4.0);
-        note(ui, t!("Les touches agissent dans la fenêtre principale et dans le cartoucheur, où une cartouche qui a la même touche passe avant. La barre d'espace n'agit que devant la page « À l'antenne ». Les boutons MIDI agissent toujours, même quand un autre logiciel est devant."));
+        hint(ui, t!("Les touches agissent dans la fenêtre principale et dans le cartoucheur, où une cartouche qui a la même touche passe avant. La barre d'espace n'agit que devant la page « À l'antenne ». Les boutons MIDI agissent toujours, même quand un autre logiciel est devant."));
         ui.separator();
 
         heading(ui, t!("Appareils MIDI"));
@@ -319,7 +319,7 @@ impl App {
                 });
             }
         }
-        note(ui, t!("Cartouches : clic droit sur une case du cartoucheur, « Touche ou bouton MIDI... ». Sur un Launchpad de Novation, le bouton prend la couleur de la cartouche, ou le blanc, et clignote à la fin du son."));
+        hint(ui, t!("Cartouches : clic droit sur une case du cartoucheur, « Touche ou bouton MIDI... ». Sur un Launchpad de Novation, le bouton prend la couleur de la cartouche, ou le blanc, et clignote à la fin du son."));
     }
 }
 

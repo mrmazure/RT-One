@@ -64,7 +64,7 @@ fn skip_edit(ui: &mut Ui, s: &mut SkipIf, w: f32) {
         }
     });
     if *s != SkipIf::default() {
-        note(ui, t!("Un objet éliminé n'est pas diffusé et ses actions ne sont pas exécutées."));
+        hint(ui, t!("Un objet éliminé n'est pas diffusé et ses actions ne sont pas exécutées."));
     }
 }
 
@@ -216,7 +216,7 @@ impl App {
             let foot = 62.0;
             let w = ui.available_width();
             if st.alone {
-                note(ui, t!("S'exécute dès que la playlist arrive dessus, sans rien diffuser."));
+                hint(ui, t!("S'exécute dès que la playlist arrive dessus, sans rien diffuser."));
             } else {
                 ui.add(egui::Label::new(egui::RichText::new(&st.title).font(bold(13.0)).color(ACCENT_TEXT())).truncate());
                 let count = |l: &[Command]| if l.is_empty() { String::new() } else { format!(" ({})", l.len()) };
@@ -311,7 +311,7 @@ impl App {
     pub(crate) fn actions_page(&mut self, ui: &mut Ui, w: f32) {
         use crate::controls::Control;
         heading(ui, t!("Actions enregistrées"));
-        note(ui, t!("Préparez ici des suites d'actions sous un nom. Elles se lancent par une touche, un bouton MIDI, le menu « Actions » de RT One ou de RT Link, ou depuis une action de la playlist."));
+        hint(ui, t!("Préparez ici des suites d'actions sous un nom. Elles se lancent par une touche, un bouton MIDI, le menu « Actions » de RT One ou de RT Link, ou depuis une action de la playlist."));
         let mut sets = std::mem::take(&mut self.db.settings.action_sets);
         let (mut run, mut copy, mut gone) = (None, None, None);
         let all: Vec<Command> = sets.iter().flat_map(|s| s.list.clone()).collect();

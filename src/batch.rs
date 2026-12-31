@@ -137,7 +137,7 @@ impl App {
     pub fn batch_panel(&mut self, ui: &mut Ui, w: f32) {
         ui.add_space(12.0);
         heading(ui, t!("Élaborer pour plusieurs journées"));
-        note(ui, t!("Crée une playlist programmée par jour choisi, avec des titres différents chaque jour. Le modèle reste tel quel."));
+        hint(ui, t!("Crée une playlist programmée par jour choisi, avec des titres différents chaque jour. Le modèle reste tel quel."));
         ui.add_space(4.0);
         let ask = &mut self.w.ple.batch;
         form(ui, t!("Date de début"), |ui| date_edit(ui, "batch_start", &mut ask.start_date, w, t!("AAAA-MM-JJ")));

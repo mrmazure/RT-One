@@ -192,7 +192,7 @@ pub fn dated_edit(ui: &mut Ui, d: &mut Dated, local: bool, w: f32) {
         })
         .inner
     });
-    note(ui, t!("Choisissez un des fichiers, puis remplacez dans son nom ce qui change par des balises. Elles marchent aussi dans les dossiers. * remplace n'importe quel texte, ? un seul signe. Majuscules, accents et extension ne comptent pas."));
+    hint(ui, t!("Choisissez un des fichiers, puis remplacez dans son nom ce qui change par des balises. Elles marchent aussi dans les dossiers. * remplace n'importe quel texte, ? un seul signe. Majuscules, accents et extension ne comptent pas."));
     tag_buttons(ui, &mut d.path, at, w);
 
     ui.add_space(4.0);
@@ -405,7 +405,7 @@ fn command_edit(ui: &mut Ui, c: &mut Command, cx: &Around, w: f32) {
         Command::StartAutomation | Command::StopAutomation => {
             let mut on = *c == Command::StartAutomation;
             on_off(ui, &mut on, t!("Passer en AUTOMATIQUE"), t!("Passer en mode manuel"), w);
-            note(ui, t!("En manuel, l'objet en cours va au bout et la suite attend que l'animateur la lance."));
+            hint(ui, t!("En manuel, l'objet en cours va au bout et la suite attend que l'animateur la lance."));
             *c = if on { Command::StartAutomation } else { Command::StopAutomation };
         }
         Command::EnableSequences | Command::DisableSequences => {
@@ -415,33 +415,33 @@ fn command_edit(ui: &mut Ui, c: &mut Command, cx: &Around, w: f32) {
         }
         Command::Playlists(on) => {
             on_off(ui, on, yes, no, w);
-            note(ui, t!("Toutes les playlists programmées. Pour une seule, utilisez « Une seule playlist programmée »."));
+            hint(ui, t!("Toutes les playlists programmées. Pour une seule, utilisez « Une seule playlist programmée »."));
         }
         Command::Events(on) => on_off(ui, on, yes, no, w),
         Command::Forcing { what, on } => {
             on_off(ui, on, yes, no, w);
             segmented(ui, &[(Forced::Events, t!("Événements")), (Forced::Ads, t!("Publicités")), (Forced::Both, t!("Les deux"))], what, w, 3);
-            note(ui, t!("Forçage désactivé : ils se chargent toujours à leur heure, mais ne coupent plus rien, même après leur délai d'attente. Ils passent à la fin de l'objet en cours. À réactiver ensuite par une autre action."));
+            hint(ui, t!("Forçage désactivé : ils se chargent toujours à leur heure, mais ne coupent plus rien, même après leur délai d'attente. Ils passent à la fin de l'objet en cours. À réactiver ensuite par une autre action."));
         }
         Command::Silence(on) => {
             on_off(ui, on, yes, no, w);
-            note(ui, t!("À couper avant une minute de silence ou un moment très calme, puis à réactiver."));
+            hint(ui, t!("À couper avant une minute de silence ou un moment très calme, puis à réactiver."));
         }
         Command::Refrain(on) => {
             on_off(ui, on, yes, no, w);
-            note(ui, t!("Seules les chansons dont les points de refrain sont définis passent en refrain ; les autres sont diffusées en entier."));
+            hint(ui, t!("Seules les chansons dont les points de refrain sont définis passent en refrain ; les autres sont diffusées en entier."));
         }
         Command::StopBed | Command::CartStop => {}
-        Command::ClearQueue => note(ui, t!("L'objet en cours va au bout. Les publicités restent si la configuration les protège.")),
+        Command::ClearQueue => hint(ui, t!("L'objet en cours va au bout. Les publicités restent si la configuration les protège.")),
         Command::LoadPlaylist(n) => note(ui, &tf!("Ancienne action : charge « {} » à la fin.", n)),
         Command::StartRec(r) => rec_edit(ui, r, true, cx, w),
         Command::StopRec(r) => rec_edit(ui, r, false, cx, w),
         Command::PauseRec { rec, on } => {
             on_off(ui, on, t!("Mettre en pause"), t!("Reprendre"), w);
             rec_edit(ui, rec, false, cx, w);
-            note(ui, t!("Rien n'est écrit pendant la pause : la suite se colle dans le même fichier. Pour couper toutes les publicités, cochez plutôt la case prévue dans la fiche de l'enregistrement."));
+            hint(ui, t!("Rien n'est écrit pendant la pause : la suite se colle dans le même fichier. Pour couper toutes les publicités, cochez plutôt la case prévue dans la fiche de l'enregistrement."));
         }
-        Command::FitLast => note(ui, t!("Pendant un time stretch, la dernière chanson avant l'heure visée est remplacée par celle, parmi les chansons permises à cette place, qui fait finir au plus près de l'heure. Sans effet s'il n'y a pas de time stretch en cours, ou si la playlist tombe déjà juste.")),
+        Command::FitLast => hint(ui, t!("Pendant un time stretch, la dernière chanson avant l'heure visée est remplacée par celle, parmi les chansons permises à cette place, qui fait finir au plus près de l'heure. Sans effet s'il n'y a pas de time stretch en cours, ou si la playlist tombe déjà juste.")),
         Command::Load { id, name, at } => {
             pick(ui, t!("Playlist ou modèle"), cx.playlists, id, name, w);
             let places = [(Place::Here, t!("Ici")), (Place::Front, t!("Au début")), (Place::Back, t!("À la fin")), (Place::Replace, t!("Remplacer la suite"))];
@@ -452,7 +452,7 @@ fn command_edit(ui: &mut Ui, c: &mut Command, cx: &Around, w: f32) {
                 Place::Back => t!("Derrière tout ce qui attend dans la playlist."),
                 Place::Replace => t!("Ce qui attendait dans la playlist est retiré."),
             };
-            note(ui, help);
+            hint(ui, help);
         }
         Command::RandomFile { folder, sub, file, .. } => {
             let old = (folder.clone(), *sub);
@@ -471,7 +471,7 @@ fn command_edit(ui: &mut Ui, c: &mut Command, cx: &Around, w: f32) {
                     file.clear();
                 }
             }
-            note(ui, t!("Joué juste après l'action. Le fichier est choisi dès que l'action est dans la playlist à l'antenne, où il s'affiche. Les derniers passés sont évités."));
+            hint(ui, t!("Joué juste après l'action. Le fichier est choisi dès que l'action est dans la playlist à l'antenne, où il s'affiche. Les derniers passés sont évités."));
         }
         Command::DatedFile { what, file, want, .. } => {
             let old = what.clone();
@@ -480,11 +480,11 @@ fn command_edit(ui: &mut Ui, c: &mut Command, cx: &Around, w: f32) {
                 file.clear();
                 want.clear();
             }
-            note(ui, t!("Joué juste après l'action. À l'antenne, la playlist affiche le fichier trouvé pour l'heure de passage prévue ; il est cherché de nouveau au moment de passer."));
+            hint(ui, t!("Joué juste après l'action. À l'antenne, la playlist affiche le fichier trouvé pour l'heure de passage prévue ; il est cherché de nouveau au moment de passer."));
         }
         Command::News { id, name, .. } => {
             pick(ui, t!("Agenda ou flash info"), &cx.lists.news, id, name, w);
-            note(ui, t!("Joué juste après l'action, avec son intro, son outro et les seules infos dont les dates le permettent à ce moment-là."));
+            hint(ui, t!("Joué juste après l'action, avec son intro, son outro et les seules infos dont les dates le permettent à ce moment-là."));
         }
         Command::Playlist { id, name, on } => {
             pick(ui, t!("Playlist programmée"), cx.sheets, id, name, w);
@@ -511,7 +511,7 @@ fn command_edit(ui: &mut Ui, c: &mut Command, cx: &Around, w: f32) {
         }
         Command::Stretch { hourly, at } => {
             form(ui, t!("Terminer à"), |ui| at_edit(ui, hourly, at));
-            note(ui, t!("Accélère ou ralentit un peu les chansons, dans les limites de la page Time stretch, pour que la playlist tombe à l'heure."));
+            hint(ui, t!("Accélère ou ralentit un peu les chansons, dans les limites de la page Time stretch, pour que la playlist tombe à l'heure."));
         }
         Command::Wait { hourly, at, max_min, bed } => {
             form(ui, t!("Repartir à"), |ui| at_edit(ui, hourly, at));
@@ -519,7 +519,7 @@ fn command_edit(ui: &mut Ui, c: &mut Command, cx: &Around, w: f32) {
                 ui.add(egui::DragValue::new(max_min).range(1..=720).suffix(" min"));
             });
             path_edit(ui, t!("Fond sonore pendant l'attente (facultatif)"), bed, t!("Aucun : silence"), cx.place.local, false, w);
-            note(ui, t!("Si l'heure est déjà passée, ou plus loin que cette durée, la playlist continue sans attendre. Les actions placées dessous attendent aussi. En manuel, rien n'attend."));
+            hint(ui, t!("Si l'heure est déjà passée, ou plus loin que cette durée, la playlist continue sans attendre. Les actions placées dessous attendent aussi. En manuel, rien n'attend."));
         }
         Command::Volumes { voice, bed } => {
             for (label, first, v) in [(t!("Voix"), 100, voice), (t!("Fond musical"), 15, bed)] {
@@ -537,7 +537,7 @@ fn command_edit(ui: &mut Ui, c: &mut Command, cx: &Around, w: f32) {
                     }
                 });
             }
-            note(ui, t!("Valable jusqu'à la prochaine action de volume, ou la fermeture de RT One. Rien de coché : retour aux volumes de la configuration."));
+            hint(ui, t!("Valable jusqu'à la prochaine action de volume, ou la fermeture de RT One. Rien de coché : retour aux volumes de la configuration."));
         }
         Command::Cart { bank, id, name, on } => {
             on_off(ui, on, t!("Lancer"), t!("Arrêter"), w);
@@ -561,7 +561,7 @@ fn command_edit(ui: &mut Ui, c: &mut Command, cx: &Around, w: f32) {
                 pick(ui, t!("Prompt personnalisé"), &cx.lists.prompts, id, name, w);
             }
             check(ui, show, t!("Ouvrir la réponse à l'écran de RT One"));
-            note(ui, t!("Sinon, la réponse attend dans le menu « IA » de RT One. Compter une à deux minutes : placez l'action un peu avant le moment utile. Chaque recherche est facturée par le service choisi."));
+            hint(ui, t!("Sinon, la réponse attend dans le menu « IA » de RT One. Compter une à deux minutes : placez l'action un peu avant le moment utile. Chaque recherche est facturée par le service choisi."));
         }
         Command::Saved { id, name } => pick(ui, t!("Action enregistrée"), &cx.lists.sets, id, name, w),
         // Le choisir à distance reviendrait à donner la main sur le PC de l'antenne.
@@ -572,7 +572,7 @@ fn command_edit(ui: &mut Ui, c: &mut Command, cx: &Around, w: f32) {
         }
         Command::WebTitle(s) => {
             form(ui, t!("Titre affiché"), |ui| field(ui, s, w, t!("Vide : retour aux titres normaux"), false));
-            note(ui, t!("Remplace le titre de la chanson sur les serveurs de streaming et dans le fichier envoyé par FTP, jusqu'à la prochaine action de titre laissée vide."));
+            hint(ui, t!("Remplace le titre de la chanson sur les serveurs de streaming et dans le fichier envoyé par FTP, jusqu'à la prochaine action de titre laissée vide."));
         }
         Command::Http { post, url, body } => {
             on_off(ui, post, t!("Envoyer un contenu (POST)"), t!("Appeler l'adresse (GET)"), w);
@@ -598,11 +598,11 @@ fn command_edit(ui: &mut Ui, c: &mut Command, cx: &Around, w: f32) {
                     *secs = (m * 60 + s).max(1);
                 }
             });
-            note(ui, t!("Affiché en grand dans RT One et dans RT Link."));
+            hint(ui, t!("Affiché en grand dans RT One et dans RT Link."));
         }
         Command::Marker(s) => {
             form(ui, t!("Nom du repère"), |ui| field(ui, s, w, t!("Vide : le titre à l'antenne"), false));
-            note(ui, t!("Noté dans un fichier texte à côté de l'enregistrement en cours, ou de la Pige s'il n'y en a pas d'autre. Audacity sait l'importer (marqueurs)."));
+            hint(ui, t!("Noté dans un fichier texte à côté de l'enregistrement en cours, ou de la Pige s'il n'y en a pas d'autre. Audacity sait l'importer (marqueurs)."));
         }
         Command::Midi { device, kind, channel, num: n, value } => {
             ui.horizontal(|ui| {

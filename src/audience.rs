@@ -861,7 +861,7 @@ fn hours_tab(ui: &mut Ui, r: &Report) {
         ui.add_space(8.0);
         heading(ui, t!("Par jour de la semaine et par heure"));
         heat(ui, &r.hours);
-        note(ui, t!("Plus la case est claire, plus il y a d'auditeurs. Une case vide n'a aucun relevé dans la période."));
+        hint(ui, t!("Plus la case est claire, plus il y a d'auditeurs. Une case vide n'a aucun relevé dans la période."));
     });
 }
 
@@ -896,7 +896,7 @@ fn songs_tab(ui: &mut Ui, st: &mut Win) {
         ui.add(egui::DragValue::new(&mut st.min).range(1..=99));
         ui.label(t!("passage(s)"));
     });
-    note(ui, t!("Effet : auditeurs gagnés ou perdus pendant la chanson, une fois retirée l'évolution normale à cette heure-là. Il ne devient parlant qu'après plusieurs passages, surtout avec peu d'auditeurs."));
+    hint(ui, t!("Effet : auditeurs gagnés ou perdus pendant la chanson, une fois retirée l'évolution normale à cette heure-là. Il ne devient parlant qu'après plusieurs passages, surtout avec peu d'auditeurs."));
     let rows = sorted(&st.data.songs, &st.search, st.min, st.sort);
     let widths = col_widths(&[-1.0, -1.3, 90.0, 100.0, 130.0, 100.0], ui.available_width() - 14.0);
     let titles = [t!("Interprète"), t!("Titre"), t!("^Passages"), t!("^Moyenne"), t!("^Effet (auditeurs)"), t!("^Effet (%)")];
@@ -973,7 +973,7 @@ impl App {
     /// Configuration > Audience.
     pub fn audience_page(&mut self, ui: &mut Ui, w: f32) {
         heading(ui, t!("Audience du streaming"));
-        note(ui, t!("RT One demande le nombre d'auditeurs à chaque serveur, toutes les 20 secondes, tant que l'encodeur tourne. Il le compare aux chansons diffusées."));
+        hint(ui, t!("RT One demande le nombre d'auditeurs à chaque serveur, toutes les 20 secondes, tant que l'encodeur tourne. Il le compare aux chansons diffusées."));
         check(ui, &mut self.db.settings.audience, t!("Relever l'audience"));
         if action(ui, Look::Primary, G_USERS, t!("Ouvrir les statistiques"), true) {
             self.audience.win.open();
@@ -1009,7 +1009,7 @@ impl App {
                 }
             });
         }
-        note(ui, t!("L'adresse n'est à remplir que si votre hébergeur affiche les auditeurs ailleurs que sur le serveur de l'encodeur. Avec Icecast, si la page publique est fermée, RT One utilise l'accès administrateur de l'encodeur."));
+        hint(ui, t!("L'adresse n'est à remplir que si votre hébergeur affiche les auditeurs ailleurs que sur le serveur de l'encodeur. Avec Icecast, si la page publique est fermée, RT One utilise l'accès administrateur de l'encodeur."));
     }
 
     pub fn audience_window(&mut self, ctx: &egui::Context) {

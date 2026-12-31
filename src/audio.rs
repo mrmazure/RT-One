@@ -123,6 +123,7 @@ impl Iterator for Tap {
         *side = side.max(sound.abs());
         self.buf.push((s.clamp(-1.0, 1.0) * 32767.0) as i16);
         if self.buf.len() >= BLOCK {
+            crate::priority::card();
             self.last = Instant::now();
             // Un seul verrou par paquet, tenu le temps de quelques copies.
             let mut out = whole(&self.out);
@@ -231,24 +232,9 @@ impl Audio {
         let alive = Arc::new(AtomicBool::new(true));
         let alive_flag = alive.clone();
         std::thread::spawn(move || {
-            let chunk_frames = (rate as usize) / 50; // 20 ms
-            let chunk_samples = chunk_frames * 2;
-            let chunk_dur = std::time::Duration::from_millis(20);
-            let mut next_tick = std::time::Instant::now() + chunk_dur;
-            while alive_flag.load(Ordering::Relaxed) {
-                for _ in 0..chunk_samples {
-                    if source.next().is_none() {
-                        break;
-                    }
-                }
-                let now = std::time::Instant::now();
-                if next_tick > now {
-                    std::thread::sleep(next_tick - now);
-                } else {
-                    next_tick = now;
-                }
-                next_tick += chunk_dur;
-            }
+            crate::priority::realtime();
+            let samples = (rate as f64 * TICK.as_secs_f64()) as usize * 2;
+            beat(&alive_flag, || source.by_ref().take(samples).for_each(drop));
         });
         Audio { _stream: None, mix: Some(mix), tap, rate, id: next_id(), error: None, fallback: false, _silent: Some(Silent(alive)), back }
     }
@@ -481,6 +467,36 @@ impl Audio {
         }
         mix.add(queue);
         Some(sink)
+    }
+}
+
+/// Un paquet de la sortie sans carte.
+const TICK: Duration = Duration::from_millis(20);
+/// Au-delà (ordinateur mis en veille), le temps perdu n'est plus rattrapé.
+const CATCH_UP: Duration = Duration::from_secs(10);
+
+/// Horloge de la sortie sans carte : `tick` toutes les 20 ms. Un réveil tardif est rattrapé aussitôt : une heure de
+/// webcast contient toujours une heure de son, sinon la réserve des auditeurs se vide et le flux coupe.
+fn beat(alive: &AtomicBool, mut tick: impl FnMut()) {
+    let mut next = Instant::now() + TICK;
+    // Plus grand retard de l'épisode en cours.
+    let mut worst = Duration::ZERO;
+    while alive.load(Ordering::Relaxed) {
+        tick();
+        let now = Instant::now();
+        let behind = now.saturating_duration_since(next);
+        worst = worst.max(behind);
+        if behind > CATCH_UP {
+            next = now;
+        }
+        if behind.is_zero() {
+            if worst > Duration::from_millis(300) {
+                crate::priority::late("Ordinateur trop chargé : son produit en retard, puis rattrapé", worst);
+            }
+            worst = Duration::ZERO;
+            std::thread::sleep(next - now);
+        }
+        next += TICK;
     }
 }
 
@@ -1082,6 +1098,10 @@ pub struct Recorder {
     pub error: Option<String>,
     spec: Option<hound::WavSpec>,
     pub armed_device: String,
+    /// Dernière ouverture essayée.
+    tried: Option<Instant>,
+    /// C'est la carte qui manque : elle sera réessayée. Les autres erreurs restent affichées.
+    absent: bool,
     /// Dernier son reçu de la carte, en millisecondes depuis `clock`, et erreur qu'elle a signalée.
     heard: Arc<AtomicU64>,
     lost: Arc<Mutex<Option<String>>>,
@@ -1113,6 +1133,8 @@ impl Default for Recorder {
             error: None,
             spec: None,
             armed_device: String::new(),
+            tried: None,
+            absent: false,
             heard: Arc::new(AtomicU64::new(0)),
             lost: Arc::new(Mutex::new(None)),
             late: Default::default(),
@@ -1147,17 +1169,36 @@ impl Recorder {
         }
     }
 
+    /// Faut-il ouvrir la carte ? Une carte en erreur est réessayée toutes les cinq secondes : elle peut être rebranchée.
+    pub fn due(&self) -> bool {
+        !self.is_armed() && (self.error.is_none() || (self.absent && self.tried.is_none_or(|t| t.elapsed() > Duration::from_secs(5))))
+    }
+
+    /// Une même erreur n'est notée au journal qu'une fois.
+    fn fail(&mut self, level: &str, msg: String) {
+        if self.error.as_ref() != Some(&msg) {
+            crate::logger::log(level, &msg);
+        }
+        self.error = Some(msg);
+        self.absent = true;
+    }
+
     /// Ouvre la carte d'acquisition (vumètre actif) sans enregistrer.
     pub fn arm(&mut self, device: &str) {
         if self.stream.is_some() && self.armed_device == device {
             return;
         }
         self.stream = None;
+        // Retenue même si l'ouverture échoue : sinon elle serait réessayée à chaque image.
+        (self.armed_device, self.tried, self.absent) = (device.to_string(), Some(Instant::now()), false);
         // Neufs à chaque ouverture : l'ancienne carte peut encore se plaindre.
         self.heard = Arc::new(AtomicU64::new(self.clock.elapsed().as_millis() as u64));
         self.lost = Arc::new(Mutex::new(None));
         if device == NONE_DEVICE {
-            self.armed_device = device.to_string();
+            return;
+        }
+        if let Some(e) = crate::mic_right::refused() {
+            self.fail("ERROR", e.into());
             return;
         }
         let host = cpal::default_host();
@@ -1183,8 +1224,7 @@ impl Recorder {
             }
             if dev.is_none() {
                 let msg = tf!("Carte d'acquisition « {device} » introuvable");
-                crate::logger::log("WARN", &msg);
-                self.error = Some(msg);
+                self.fail("WARN", msg);
                 return;
             }
         }
@@ -1192,8 +1232,7 @@ impl Recorder {
             Some(d) => d,
             None => {
                 let msg = t!("Aucune carte d'acquisition (micro) trouvée").to_string();
-                crate::logger::log("ERROR", &msg);
-                self.error = Some(msg);
+                self.fail("ERROR", msg);
                 return;
             }
         };
@@ -1218,8 +1257,7 @@ impl Recorder {
                     Some(c) => c,
                     None => {
                         let msg = tf!("Carte acquisition « {actual_name} » : aucune configuration audio compatible");
-                        crate::logger::log("ERROR", &msg);
-                        self.error = Some(msg);
+                        self.fail("ERROR", msg);
                         return;
                     }
                 }
@@ -1351,8 +1389,7 @@ impl Recorder {
             }
             f => {
                 let msg = tf!("Format non pris en charge : {:?}", f);
-                crate::logger::log("ERROR", &msg);
-                self.error = Some(msg);
+                self.fail("ERROR", msg);
                 return;
             }
         };
@@ -1360,8 +1397,7 @@ impl Recorder {
             Ok(s) => {
                 if let Err(e) = s.play() {
                     let msg = tf!("Impossible de démarrer la carte « {actual_name} » : {e}");
-                    crate::logger::log("ERROR", &msg);
-                    self.error = Some(msg);
+                    self.fail("ERROR", msg);
                     return;
                 }
                 crate::logger::log(
@@ -1374,13 +1410,11 @@ impl Recorder {
                     ),
                 );
                 self.stream = Some(Capture::new(s));
-                self.armed_device = device.to_string();
                 self.error = None;
             }
             Err(e) => {
                 let msg = tf!("Carte acquisition « {actual_name} » : {e}");
-                crate::logger::log("ERROR", &msg);
-                self.error = Some(msg);
+                self.fail("ERROR", msg);
             }
         }
     }
@@ -1423,6 +1457,8 @@ impl Recorder {
                     l.store(0f32.to_bits(), Ordering::Relaxed);
                 }
                 self.error = Some(e.clone());
+                // Une prise coupée laisse son message : il dit où est ce qui a pu être écrit.
+                (self.absent, self.tried) = (!self.is_recording(), Some(Instant::now()));
                 cut = cut.or(Some(e));
             }
         }
@@ -1615,6 +1651,7 @@ impl Analyzer {
         for _ in 0..2 {
             let (rx, r2, m2) = (rx.clone(), r2.clone(), m2.clone());
             std::thread::spawn(move || loop {
+                crate::priority::low();
                 let Ok((path, _fallback)) = rx.whole().recv() else { return };
                 // Un fichier qui fait échouer son décodeur est illisible, lui seul.
                 let found = std::panic::catch_unwind(|| analyze_file(&path)).ok().flatten();
@@ -1859,6 +1896,41 @@ pub fn fake_analysis(path: &str, duration: f64) -> Analysis {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Une carte absente est réessayée toutes les cinq secondes ; le message d'une prise coupée, lui, reste affiché.
+    #[test]
+    fn carte_absente_reessayee_sans_effacer_les_autres_erreurs() {
+        let long_ago = Instant::now().checked_sub(Duration::from_secs(6));
+        let mut r = Recorder::default();
+        assert!(r.due());
+        r.arm("carte qui n'existe pas");
+        assert!(r.error.is_some() && !r.is_armed() && !r.due(), "pas à chaque image");
+        r.tried = long_ago;
+        assert!(r.due());
+        r.absent = false;
+        r.error = Some("Enregistrement interrompu".into());
+        assert!(!r.due());
+    }
+
+    /// Un fil retardé ne perd pas de son : tout est rattrapé, puis la cadence reste juste.
+    #[test]
+    fn horloge_sans_carte_rattrape_ses_retards() {
+        let alive = Arc::new(AtomicBool::new(true));
+        let n = Arc::new(AtomicU64::new(0));
+        let (a, k, t0) = (alive.clone(), n.clone(), Instant::now());
+        let t = std::thread::spawn(move || {
+            beat(&a, || {
+                if [10, 30].contains(&k.fetch_add(1, Ordering::Relaxed)) {
+                    std::thread::sleep(Duration::from_millis(350));
+                }
+            })
+        });
+        std::thread::sleep(Duration::from_millis(1600));
+        let (got, due) = (n.load(Ordering::Relaxed) as f64, t0.elapsed().as_secs_f64() / TICK.as_secs_f64());
+        alive.store(false, Ordering::Relaxed);
+        t.join().unwrap();
+        assert!((got - due).abs() < 6.0, "{got} paquets pour {due}");
+    }
 
     /// Son dont chaque échantillon dit sa position (en ms) à gauche, et rien à droite.
     fn ruler() -> rodio::buffer::SamplesBuffer<i16> {

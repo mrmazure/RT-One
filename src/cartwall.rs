@@ -867,7 +867,7 @@ impl App {
         let i = w.sel;
         if self.db.cart_banks[b].carts[i].is_empty() {
             heading(ui, &tf!("Case {}", i + 1));
-            note(ui, t!("Glissez un son de la colonne de gauche ou de l'explorateur sur une case, ou double-cliquez dessus pour le mettre dans celle-ci. On déplace une case en la faisant glisser sur une autre."));
+            hint(ui, t!("Glissez un son de la colonne de gauche ou de l'explorateur sur une case, ou double-cliquez dessus pour le mettre dans celle-ci. On déplace une case en la faisant glisser sur une autre."));
             ui.add_space(6.0);
             if btn(ui, Look::Primary, t!("Choisir des fichiers..."), vec2(0.0, 32.0), true).clicked() {
                 self.pick_carts(w, i);

@@ -219,6 +219,7 @@ impl AutoMix {
         for _ in 0..2 {
             let (jobs, tx) = (jobs.clone(), tx.clone());
             std::thread::spawn(move || loop {
+                crate::priority::low();
                 let job = {
                     let mut q = jobs.0.whole();
                     loop {

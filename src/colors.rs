@@ -198,8 +198,8 @@ fn color_choice(ui: &mut Ui, color: &mut [u8; 3]) {
 impl App {
     pub(crate) fn colors_page(&mut self, ui: &mut Ui, w: f32) {
         heading(ui, t!("Couleurs dans les playlists"));
-        note(ui, t!("Couleur de fond des chansons, jingles, publicités, streams externes, événements et agendas / news dans la playlist à l'antenne, et dans l'éditeur de playlists et de modèles."));
-        note(ui, t!("Si plusieurs règles conviennent à un élément, la première de la liste l'emporte. Les fichiers introuvables restent en rouge."));
+        hint(ui, t!("Couleur de fond des chansons, jingles, publicités, streams externes, événements et agendas / news dans la playlist à l'antenne, et dans l'éditeur de playlists et de modèles."));
+        hint(ui, t!("Si plusieurs règles conviennent à un élément, la première de la liste l'emporte. Les fichiers introuvables restent en rouge."));
 
         let mut h = std::hash::DefaultHasher::new();
         (
@@ -300,10 +300,10 @@ impl App {
                     Target::Jingles if r.family.trim().is_empty() && r.group.trim().is_empty() => {
                         note(ui, t!("Aucune condition : tous les jingles prennent cette couleur."));
                     }
-                    Target::Ads => note(ui, t!("S'applique à l'ensemble des publicités et séquences publicitaires.")),
-                    Target::Streams => note(ui, t!("S'applique à tous les streams externes.")),
-                    Target::Events => note(ui, t!("S'applique à tous les événements programmés.")),
-                    Target::News => note(ui, t!("S'applique à tous les agendas et flashs infos, avec leur intro, leurs virgules et leur outro.")),
+                    Target::Ads => hint(ui, t!("S'applique à l'ensemble des publicités et séquences publicitaires.")),
+                    Target::Streams => hint(ui, t!("S'applique à tous les streams externes.")),
+                    Target::Events => hint(ui, t!("S'applique à tous les événements programmés.")),
+                    Target::News => hint(ui, t!("S'applique à tous les agendas et flashs infos, avec leur intro, leurs virgules et leur outro.")),
                     _ => {}
                 }
             });

@@ -69,7 +69,7 @@ pub fn keep_selection(ui: &Ui, main: &mut Option<u64>, set: &mut HashSet<u64>, o
         None => set.clear(),
         _ => {}
     }
-    if ui.memory(|m| m.focused().is_none()) && ui.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::A)) {
+    if ui.memory(|m| m.focused().is_none()) && ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::A)) {
         set.extend(order);
         *main = main.or(order.first().copied());
     }
@@ -77,7 +77,7 @@ pub fn keep_selection(ui: &Ui, main: &mut Option<u64>, set: &mut HashSet<u64>, o
 
 /// Clic sur une ligne : seul, Ctrl (ajoute ou retire) ou Maj (jusqu'à la dernière ligne cliquée).
 pub fn pick(ui: &Ui, main: &mut Option<u64>, set: &mut HashSet<u64>, order: &[u64], id: u64) {
-    let (ctrl, shift) = ui.input(|i| (i.modifiers.ctrl, i.modifiers.shift));
+    let (ctrl, shift) = ui.input(|i| (i.modifiers.command, i.modifiers.shift));
     select(main, set, order, id, ctrl, shift);
 }
 
@@ -192,7 +192,7 @@ pub fn seq_bulk(ui: &mut Ui, w: f32, db: &mut Database, m: &mut Multi, spots: &[
         }
     }
     heading(ui, &tf!("{n} séquences sélectionnées"));
-    note(ui, t!("Cochez ce qu'il faut changer partout ; le reste ne bouge pas."));
+    hint(ui, t!("Cochez ce qu'il faut changer partout ; le reste ne bouge pas."));
     ui.add_space(4.0);
     option(ui, &mut on[0], t!("Titre"), |ui| _ = field(ui, &mut t.title, w, "", false));
     option(ui, &mut on[1], t!("Commentaire"), |ui| _ = field(ui, &mut t.comment, w, "", false));
@@ -206,7 +206,7 @@ pub fn seq_bulk(ui: &mut Ui, w: f32, db: &mut Database, m: &mut Multi, spots: &[
     option(ui, &mut on[6], t!("Diffusion forcée"), |ui| yes_no(ui, &mut t.forced));
     option(ui, &mut on[7], t!("Rotation interne (ordre des spots)"), |ui| {
         yes_no(ui, &mut t.rotation);
-        small_label(ui, t!("Fait tourner aléatoirement l'ordre des spots dans chaque séquence."));
+        small_hint(ui, t!("Fait tourner aléatoirement l'ordre des spots dans chaque séquence."));
     });
     let mut msg = None;
     if btn(ui, Look::Primary, &tf!("Appliquer aux {n} séquences"), vec2(w, 34.0), on.contains(&true)).clicked() {
@@ -271,7 +271,7 @@ pub fn spot_bulk(ui: &mut Ui, w: f32, db: &mut Database, m: &mut Multi) -> Optio
         }
     }
     heading(ui, &tf!("{n} fichiers sélectionnés"));
-    note(ui, t!("Cochez ce qu'il faut changer partout ; le reste ne bouge pas."));
+    hint(ui, t!("Cochez ce qu'il faut changer partout ; le reste ne bouge pas."));
     ui.add_space(4.0);
     option(ui, &mut on[0], t!("Dates de diffusion"), |ui| two_dates(ui, w, &mut t.start_date, &mut t.end_date));
     option(ui, &mut on[1], t!("Client"), |ui| {
@@ -1452,7 +1452,7 @@ impl App {
         });
         let kind = self.db.client_kind(client_id);
         if random_client(id).is_some() {
-            note(ui, &tf!("À chaque passage à l'antenne, un des {} fichiers du client est tiré au sort parmi ceux valables à ce moment.", files.len()));
+            hint(ui, &tf!("À chaque passage à l'antenne, un des {} fichiers du client est tiré au sort parmi ceux valables à ce moment.", files.len()));
         }
         ui.horizontal_wrapped(|ui| {
             lock::gate(ui, self.can(|l| l.ads).edit, |ui| check(ui, &mut self.db.settings.ads_apart, t!("Éviter deux clients de même type dans la même heure")));

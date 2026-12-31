@@ -412,7 +412,7 @@ impl App {
     // ------------------------------------------------------------ Configuration
     pub(crate) fn ai_page(&mut self, ui: &mut Ui, w: f32) {
         heading(ui, t!("Service utilisé"));
-        note(ui, t!("Les recherches passent par votre propre compte chez l'un de ces services, qui vous les facture. RT One envoie seulement le texte de la demande : ni vos fichiers, ni votre base."));
+        hint(ui, t!("Les recherches passent par votre propre compte chez l'un de ces services, qui vous les facture. RT One envoie seulement le texte de la demande : ni vos fichiers, ni votre base."));
         let all = Provider::ALL.map(|p| (p, p.label()));
         segmented(ui, &all, &mut self.db.settings.ai.provider, w.min(460.0), 3);
         let p = self.db.settings.ai.provider;
@@ -424,9 +424,9 @@ impl App {
                 }
             });
         });
-        note(ui, t!("Un abonnement Claude Pro, Gemini Advanced ou ChatGPT Plus ne suffit pas : la clé dépend d'un compte développeur, payé à l'usage. Elle est gardée chiffrée sur ce PC."));
+        hint(ui, t!("Un abonnement Claude Pro, Gemini Advanced ou ChatGPT Plus ne suffit pas : la clé dépend d'un compte développeur, payé à l'usage. Elle est gardée chiffrée sur ce PC."));
         if p == Provider::Gemini {
-            note(ui, t!("Chez Google, la recherche web demande un compte avec facturation activée."));
+            hint(ui, t!("Chez Google, la recherche web demande un compte avec facturation activée."));
         }
         let key = self.db.settings.ai.account(p).key.trim().to_string();
         // Une clé se colle d'un coup ; en cours de frappe, on attend qu'elle ait une longueur plausible.
@@ -459,7 +459,7 @@ impl App {
                 (_, true, _) => small_label(ui, t!("Recherche des modèles disponibles...")),
                 (_, _, n) => drop(ui.label(RichText::new(tf!("{G_CHECK}  Clé acceptée, {n} modèle(s) disponible(s)")).font(reg(12.0)).color(OK()))),
             }
-            note(ui, t!("Le modèle conseillé est le plus récent de la gamme intermédiaire : le meilleur rapport entre coût et résultat pour vérifier des faits. Il suit tout seul les nouvelles versions. Les prix sont des estimations."));
+            hint(ui, t!("Le modèle conseillé est le plus récent de la gamme intermédiaire : le meilleur rapport entre coût et résultat pour vérifier des faits. Il suit tout seul les nouvelles versions. Les prix sont des estimations."));
         }
         ui.separator();
         heading(ui, t!("Dépenses"));
@@ -480,7 +480,7 @@ impl App {
                 }
             });
         });
-        note(ui, t!("Données à chaque recherche, avant la demande."));
+        hint(ui, t!("Données à chaque recherche, avant la demande."));
         prompt_field(ui, &mut c.rules, 14, w, &[]);
         ui.add_space(4.0);
         ui.horizontal(|ui| {
@@ -491,7 +491,7 @@ impl App {
                 }
             });
         });
-        note(ui, t!("Une ligne dont la balise est vide (album inconnu, par exemple) n'est pas envoyée."));
+        hint(ui, t!("Une ligne dont la balise est vide (album inconnu, par exemple) n'est pas envoyée."));
         prompt_field(ui, &mut c.song, 8, w, &ai::TAGS);
         let (ready, f) = (c.ready(), self.ai_song_now());
         if btn(ui, Look::Neutral, &tf!("{G_AI}  Essayer avec la chanson à l'antenne"), vec2(0.0, 32.0), ready && !f.line().is_empty()).on_hover_text(f.line()).clicked() {
@@ -501,7 +501,7 @@ impl App {
 
     pub(crate) fn ai_prompts_page(&mut self, ui: &mut Ui, w: f32) {
         heading(ui, t!("Prompts personnalisés"));
-        note(ui, t!("Des demandes toutes prêtes sur n'importe quel sujet : agenda culturel, météo, actualité locale... Elles se lancent par le menu « IA » du haut, ou par une action dans une playlist."));
+        hint(ui, t!("Des demandes toutes prêtes sur n'importe quel sujet : agenda culturel, météo, actualité locale... Elles se lancent par le menu « IA » du haut, ou par une action dans une playlist."));
         let mut c = std::mem::take(&mut self.db.settings.ai);
         form(ui, t!("Votre ville ou région : balise {{ville}}"), |ui| field(ui, &mut c.city, 300.0, t!("Ex : Namur et sa province"), false));
         ui.add_space(4.0);
@@ -521,7 +521,7 @@ impl App {
                 form(ui, t!("Nom"), |ui| field(ui, &mut p.name, w, t!("Ex : Agenda culturel"), false));
                 form(ui, t!("Demande"), |ui| prompt_field(ui, &mut p.text, 9, w, &ai::TAGS));
                 if ai::needs_song(&p.text) {
-                    note(ui, t!("Les balises de chanson prennent celle qui passe à l'antenne."));
+                    hint(ui, t!("Les balises de chanson prennent celle qui passe à l'antenne."));
                 }
                 check(ui, &mut p.web, t!("Chercher sur le web"));
                 check(ui, &mut p.rules, t!("Ajouter les consignes de la page Intelligence artificielle"));
